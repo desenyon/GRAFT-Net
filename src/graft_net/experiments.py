@@ -207,6 +207,10 @@ def run_experiment(config: DictConfig, num_epochs: int, output_dir: Path) -> dic
         "backbone": type(trainer.model.backbone).__name__,
         "seed": trainer.cfg.seed,
         "epochs": num_epochs,
+        "best_epoch": history["val/task_loss"].index(min(history["val/task_loss"])) + 1,
+        "best_checkpoint": str((output_dir / "best.pt").resolve())
+        if config.get("training", {}).get("save_best", False)
+        else None,
         "parameters": sum(p.numel() for p in trainer.model.parameters()),
         "metrics": {key: values[-1] for key, values in history.items()},
         "checkpoint": str(checkpoint.resolve()),

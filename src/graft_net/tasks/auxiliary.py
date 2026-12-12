@@ -68,7 +68,8 @@ def auxiliary_outputs(
         if mask is not None:
             utility_scores = utility_scores[mask]
             future, target = future[mask], target[mask]
-            scores, routing_target = scores[mask].unsqueeze(0), routing_target[mask].unsqueeze(0)
+            scores = scores[mask].unsqueeze(0)
+            routing_target = routing_target[mask]
             adjacency = adjacency[mask]
         if cfg.use_predictive_attention:
             result["future_loss"] = result["future_loss"] + future_prediction_loss(
@@ -85,7 +86,5 @@ def auxiliary_outputs(
             if gradients:
                 result["grad_routing_loss"] = result[
                     "grad_routing_loss"
-                ] + gradient_prediction_loss(
-                    utility_scores.reshape_as(routing_target), routing_target
-                ) / len(blocks)
+                ] + gradient_prediction_loss(utility_scores, routing_target) / len(blocks)
     return result

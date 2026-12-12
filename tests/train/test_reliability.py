@@ -91,3 +91,37 @@ def test_checkpoint_rejects_mismatched_configuration(tmp_path):
     b = Trainer.for_smoke_test(tmp_path / "b", num_classes=4)
     with pytest.raises(ValueError, match="config differs"):
         b.load_checkpoint(a.save_checkpoint())
+
+
+def test_sampled_experts_resume_exactly(tmp_path):
+    from tests.integration.test_experiment_factory import compose_test_config
+
+    cfg = compose_test_config(tmp_path, ["model=efficient", "task=recall"])
+    first = Trainer.from_config(cfg)
+    first.train(1)
+    saved = first.save_checkpoint()
+    first.train(1)
+    second = Trainer.from_checkpoint(saved)
+    second.train(1)
+    for name, param in first.model.state_dict().items():
+        torch.testing.assert_close(param, second.model.state_dict()[name], atol=0, rtol=0)
+
+
+def test_legacy_config_uses_compatible_defaults(tmp_path):
+    trainer = Trainer.for_smoke_test(tmp_path)
+    path = trainer.save_checkpoint()
+    payload = torch.load(path, weights_only=True)
+    for key in (
+        "utility_probes",
+        "gated_attention",
+        "topology_scorer",
+        "variate_context",
+        "ridge_skip",
+        "observed_graph",
+        "query_readout",
+    ):
+        payload["model_config"].pop(key)
+        payload["experiment_config"]["model"].pop(key)
+    torch.save(payload, path)
+    restored = Trainer.from_checkpoint(path)
+    assert restored.evaluate() == trainer.evaluate()

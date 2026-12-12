@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 import time
 from dataclasses import asdict, replace
@@ -135,6 +136,8 @@ class Trainer:
     def _run_epochs(self, num_epochs: int, tracker: Any = None) -> None:
         for _ in range(num_epochs):
             metrics = {**self._train_epoch(), **self.evaluate()}
+            if not math.isfinite(metrics["val/task_loss"]):
+                raise FloatingPointError(f"Non-finite validation loss at step {self._step}")
             self._epoch += 1
             for name, value in metrics.items():
                 self.history.setdefault(name, []).append(value)
@@ -236,6 +239,7 @@ class Trainer:
             "loader_rng_state": self.train_loader.generator.get_state()
             if self.train_loader.generator
             else None,
+            "mps_rng_state": torch.mps.get_rng_state() if self.device.type == "mps" else None,
             "cuda_rng_state": torch.cuda.get_rng_state_all()
             if self.device.type == "cuda"
             else None,
@@ -264,6 +268,8 @@ class Trainer:
             random.setstate(ckpt["python_rng_state"])
             if self.train_loader.generator is not None and ckpt.get("loader_rng_state") is not None:
                 self.train_loader.generator.set_state(ckpt["loader_rng_state"])
+            if self.device.type == "mps" and ckpt.get("mps_rng_state") is not None:
+                torch.mps.set_rng_state(ckpt["mps_rng_state"])
             if self.device.type == "cuda" and ckpt.get("cuda_rng_state") is not None:
                 torch.cuda.set_rng_state_all(ckpt["cuda_rng_state"])
 
