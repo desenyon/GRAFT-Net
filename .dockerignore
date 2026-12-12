@@ -1,0 +1,12 @@
+*
+!pyproject.toml
+!README.md
+!requirements.txt
+!configs/
+!configs/**/*.yaml
+!src/
+!src/**/*.py
+!scripts/
+!scripts/**/*.py
+**/__pycache__
+**/*.egg-info

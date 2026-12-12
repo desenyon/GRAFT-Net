@@ -110,3 +110,18 @@ jobs:
       - name: Run smoke tests only
         run: |
           pytest -v tests/train/ tests/integration/ -x
+
+  container:
+    name: Offline container training and evaluation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build CPU image
+        run: docker build -t graft-net:ci .
+      - name: Train and reload without network
+        run: |
+          docker run --rm --network none graft-net:ci sh -ec '
+            python scripts/train.py compute=smoke model=efficient task=recall output_dir=outputs/smoke
+            python scripts/evaluate.py checkpoint=outputs/smoke/best.pt output_dir=outputs/eval
+            test -s outputs/eval/metrics.json
+          '
