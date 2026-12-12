@@ -11,7 +11,7 @@ RUN python -m pip install --no-cache-dir -c requirements.txt . && python -m pip 
 
 COPY configs/ ./configs/
 COPY scripts/ ./scripts/
-RUN mkdir outputs && chown 10001:10001 outputs
+RUN useradd --uid 10001 --user-group --create-home --home-dir /workspace/outputs --no-log-init graft
 ENV HOME=/workspace/outputs
-USER 10001:10001
+USER graft
 CMD ["python", "scripts/train.py", "compute=smoke", "model=efficient", "task=recall", "output_dir=outputs/smoke"]
