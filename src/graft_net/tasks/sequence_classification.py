@@ -36,6 +36,11 @@ class SequenceClassificationModel(nn.Module):
                 num_classes=num_classes,
             )
         self.cfg = cfg
+        self.input_proj = (
+            nn.Sequential(nn.Linear(51, cfg.embed_dim), nn.GELU(), nn.LayerNorm(cfg.embed_dim))
+            if cfg.spectral_input
+            else nn.Identity()
+        )
         self.backbone = build_backbone(cfg)
         self.head = SequenceClassificationHead(cfg.embed_dim, cfg.num_classes, dropout=cfg.dropout)
 
@@ -48,10 +53,9 @@ class SequenceClassificationModel(nn.Module):
         Returns dict with logits, task_loss, and backbone intermediate outputs.
         """
         x = batch["inputs"]
-        labels = batch["labels"]
         mask = batch.get("attention_mask", None)
 
-        backbone_out = self.backbone(x, attention_mask=mask)
+        backbone_out = self.backbone(self.input_proj(x), attention_mask=mask)
         hidden = backbone_out.hidden
         if self.cfg.query_readout:
             if mask is not None and not mask[:, -1].all():
@@ -59,7 +63,9 @@ class SequenceClassificationModel(nn.Module):
             logits = self.head(hidden[:, -1:])
         else:
             logits = self.head(hidden, attention_mask=mask)
-        task_loss = F.cross_entropy(logits, labels)
+        if "labels" not in batch:
+            return {"logits": logits}
+        task_loss = F.cross_entropy(logits, batch["labels"])
 
         return {
             "logits": logits,

@@ -51,20 +51,5 @@ class ForecastingHead(nn.Module):
         return out.view(hidden.shape[0], self.horizon, self.input_features)
 
 
-class GraphClassificationHead(nn.Module):
-    """Mean-pool over all nodes → linear classifier for graph-level tasks."""
-
-    def __init__(self, embed_dim: int, num_classes: int, dropout: float = 0.1) -> None:
-        super().__init__()
-        self.dropout = nn.Dropout(dropout)
-        self.classifier = nn.Linear(embed_dim, num_classes)
-
-    def forward(self, hidden: Tensor) -> Tensor:
-        """
-        Args:
-            hidden: (B, N, D)
-        Returns:
-            logits: (B, num_classes)
-        """
-        pooled = hidden.mean(dim=1)
-        return self.classifier(self.dropout(pooled))
+class GraphClassificationHead(SequenceClassificationHead):
+    """Pool only valid nodes, using the same mask convention as sequence inputs."""

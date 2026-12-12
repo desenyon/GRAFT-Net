@@ -1,0 +1,5 @@
+name: sequence_classification
+dataset: forda
+data_dir: artifacts/data
+num_classes: 2
+seq_len: 17

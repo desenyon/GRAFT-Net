@@ -1,0 +1,7 @@
+name: graph_prediction
+dataset: imdb_binary
+data_dir: artifacts/data
+num_classes: 2
+num_nodes: 136
+embed_dim_nodes: 4
+observed_graph: true

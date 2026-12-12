@@ -6,6 +6,7 @@ as the primary relational backbone.
 
 from __future__ import annotations
 
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
@@ -57,7 +58,7 @@ class GraphPredictionModel(nn.Module):
             labels:        (B,) long
         """
         x = batch["node_features"]  # (B, N, D)
-        labels = batch["labels"]
+        mask = batch.get("attention_mask")
 
         x_proj = self.node_proj(x)
         kwargs = (
@@ -66,12 +67,19 @@ class GraphPredictionModel(nn.Module):
             or (self.cfg.model_name == "graft_net" and self.cfg.observed_graph)
             else {}
         )
-        backbone_out = self.backbone(x_proj, **kwargs)
-        logits = self.head(backbone_out.hidden)
+        if mask is not None:
+            if mask.dtype != torch.bool or mask.shape != x.shape[:2] or not mask.any(-1).all():
+                raise ValueError("Expected a valid node mask for each graph")
+            x_proj = x_proj.masked_fill(~mask[..., None], 0)
+        backbone_out = self.backbone(x_proj, attention_mask=mask, **kwargs)
+        logits = self.head(backbone_out.hidden, mask)
+        if "labels" not in batch:
+            return {"logits": logits}
+        labels = batch["labels"]
         task_loss = F.cross_entropy(logits, labels)
 
         return {
             "logits": logits,
             "task_loss": task_loss,
-            **auxiliary_outputs(backbone_out, task_loss, self.cfg, self.training),
+            **auxiliary_outputs(backbone_out, task_loss, self.cfg, self.training, mask),
         }

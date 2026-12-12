@@ -8,6 +8,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Dataset, random_split
 
+from graft_net.data.classification import REAL_TASKS, classification_data, collate_graphs
 from graft_net.data.ett import CHANNELS, DIGESTS, ForecastWindows, load_ett
 from graft_net.data.graph_synthetic import SyntheticGraphDataset
 from graft_net.data.relational import AssociativeRecall, EdgeMatch
@@ -43,6 +44,7 @@ def resolve_model_config(config: DictConfig) -> GraftNetConfig:
         node_input_dim=config.task.get("embed_dim_nodes"),
         observed_graph=config.task.get("observed_graph", config.task.dataset == "edge_match"),
         query_readout=config.task.dataset == "recall",
+        spectral_input=config.task.dataset == "forda",
     )
     if config.task.get("variate_tokens", False):
         model_values["variate_context"] = int(config.task.context_len)
@@ -74,12 +76,22 @@ def build_loaders(config: DictConfig, cfg: GraftNetConfig) -> tuple[DataLoader, 
         splits = load_ett(Path(task.data_dir), task.dataset, length, cfg.forecast_horizon)
         train: Dataset = splits.train
         val: Dataset = splits.val
+    elif task.dataset in REAL_TASKS:
+        if cfg.task_name != REAL_TASKS[task.dataset] or cfg.num_classes != 2:
+            raise ValueError("Expected matching binary classification task")
+        if task.dataset == "imdb_binary" and (cfg.node_input_dim != 4 or length != 136):
+            raise ValueError("IMDB-BINARY requires 4 features and capacity for 136 nodes")
+        if task.dataset == "forda" and length != 17:
+            raise ValueError("FordA produces 17 windows")
+        train = classification_data(Path(task.data_dir), task.dataset, "train")
+        val = classification_data(Path(task.data_dir), task.dataset, "val")
     elif task.dataset in ("synthetic", "edge_match", "recall"):
         train, val = _synthetic_splits(task, cfg, length)
     else:
         raise ValueError(f"Choose synthetic, edge_match, recall or one of {tuple(DIGESTS)}")
     loader_args: dict[str, Any] = {
         "batch_size": int(config.compute.batch_size),
+        "collate_fn": collate_graphs if task.dataset == "imdb_binary" else None,
         "num_workers": int(config.compute.num_workers),
     }
     return (

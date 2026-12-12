@@ -18,7 +18,7 @@ def evaluate(
     correct = 0
     absolute_error = 0.0
     elements = 0
-    classification = False
+    confusion = None
     try:
         with torch.inference_mode():
             for batch in loader:
@@ -28,8 +28,12 @@ def evaluate(
                 total_loss += outputs["task_loss"].item() * size
                 count += size
                 if "logits" in outputs:
-                    classification = True
-                    correct += (outputs["logits"].argmax(-1) == batch["labels"]).sum().item()
+                    classes = outputs["logits"].size(-1)
+                    predicted = outputs["logits"].argmax(-1)
+                    correct += (predicted == batch["labels"]).sum().item()
+                    encoded = (batch["labels"] * classes + predicted).cpu()
+                    counts = torch.bincount(encoded, minlength=classes**2).view(classes, classes)
+                    confusion = counts if confusion is None else confusion + counts
                 if "predictions" in outputs:
                     absolute_error += (outputs["predictions"] - batch["targets"]).abs().sum().item()
                     elements += batch["targets"].numel()
@@ -38,7 +42,13 @@ def evaluate(
     if count == 0:
         raise ValueError("Evaluation loader is empty")
     metrics = {"eval/task_loss": total_loss / count}
-    if classification:
+    if confusion is not None:
+        actual = confusion.sum(1)
+        observed = actual > 0
+        hits = confusion.diag().double()
+        metrics["eval/balanced_accuracy"] = (hits[observed] / actual[observed]).mean().item()
+        denom = actual + confusion.sum(0)
+        metrics["eval/macro_f1"] = (2 * hits[denom > 0] / denom[denom > 0]).mean().item()
         metrics["eval/accuracy"] = correct / count
     if elements:
         metrics["eval/mse"] = total_loss / count

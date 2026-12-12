@@ -1,0 +1,8 @@
+defaults:
+  - forecast
+  - _self_
+profile: classify
+batch_size: 64
+max_epochs: 12
+model:
+  max_seq_len: 136

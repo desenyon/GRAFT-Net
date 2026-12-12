@@ -195,15 +195,25 @@ class Trainer:
     def evaluate(self, split: str = "val") -> dict[str, float]:
         loader = self.val_loader
         if split == "test":
+            from graft_net.data.classification import REAL_TASKS, classification_data
             from graft_net.data.ett import DIGESTS, load_ett
 
-            if self.experiment_config is None or self.experiment_config.task.dataset not in DIGESTS:
-                raise ValueError("Test evaluation requires an ETT experiment")
+            if self.experiment_config is None:
+                raise ValueError("Test evaluation requires real data")
             task = self.experiment_config.task
-            data = load_ett(
-                Path(task.get("data_dir", ".")), task.dataset, task.context_len, task.horizon
+            if task.dataset in DIGESTS:
+                test_data: torch.utils.data.Dataset = load_ett(
+                    Path(task.data_dir), task.dataset, task.context_len, task.horizon
+                ).test
+            elif task.dataset in REAL_TASKS:
+                test_data = classification_data(Path(task.data_dir), task.dataset, "test")
+            else:
+                raise ValueError("Test evaluation requires real data")
+            loader = DataLoader(
+                test_data,
+                batch_size=self.val_loader.batch_size,
+                collate_fn=self.val_loader.collate_fn,
             )
-            loader = DataLoader(data.test, batch_size=self.val_loader.batch_size)
         elif split != "val":
             raise ValueError("Choose evaluation_split=val or test")
         return {

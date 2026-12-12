@@ -1,13 +1,14 @@
 """Verified hourly ETT files and rolling origins with disjoint target periods."""
 
 import csv
-import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
 import torch
 from torch import Tensor
 from torch.utils.data import Dataset
+
+from graft_net.data.download import verify_digest
 
 SOURCE = "https://raw.githubusercontent.com/zhouhaoyi/ETDataset/1d16c8f4f943005d613b5bc962e9eeb06058cf07/ETT-small"
 DIGESTS = {
@@ -18,10 +19,7 @@ CHANNELS = ("HUFL", "HULL", "MUFL", "MULL", "LUFL", "LULL", "OT")
 
 
 def verify(path: Path, name: str) -> None:
-    if not path.is_file():
-        raise FileNotFoundError(f"Missing {path}. Run python scripts/fetch_ett.py first.")
-    if hashlib.sha256(path.read_bytes()).hexdigest() != DIGESTS[name]:
-        raise ValueError(f"SHA-256 mismatch for {path}")
+    verify_digest(path, DIGESTS[name], "fetch_ett.py")
 
 
 class ForecastWindows(Dataset[dict[str, Tensor]]):

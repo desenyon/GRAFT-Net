@@ -63,6 +63,7 @@ class GraftNetConfig:
     ridge_skip: bool = False
     observed_graph: bool = False
     query_readout: bool = False
+    spectral_input: bool = False
     node_input_dim: int | None = None
 
     def __post_init__(self) -> None:
