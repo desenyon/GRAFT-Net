@@ -6,7 +6,6 @@ from torch import Tensor
 from graft_net.losses.future_prediction import future_prediction_loss
 from graft_net.losses.gradient_prediction import gradient_prediction_loss
 from graft_net.losses.load_balance import load_balance_loss
-from graft_net.losses.topology import topology_loss
 from graft_net.models.backbone import BackboneOutput
 from graft_net.models.config import GraftNetConfig
 
@@ -70,13 +69,12 @@ def auxiliary_outputs(
             future, target = future[mask], target[mask]
             scores = scores[mask].unsqueeze(0)
             routing_target = routing_target[mask]
-            adjacency = adjacency[mask]
         if cfg.use_predictive_attention:
             result["future_loss"] = result["future_loss"] + future_prediction_loss(
                 future, target
             ) / len(blocks)
         if cfg.use_latent_topology:
-            result["topology_loss"] = result["topology_loss"] + topology_loss(adjacency) / len(
+            result["topology_loss"] = result["topology_loss"] + block.topo_out.graph_entropy / len(
                 blocks
             )
         if cfg.use_gradient_routing:

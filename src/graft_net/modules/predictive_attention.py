@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
@@ -89,6 +90,14 @@ class PredictiveAttention(nn.Module):
                 scores = scores.masked_fill(~mask, float("-inf"))
             weights = self.dropout(F.softmax(scores, dim=-1))
             attended = weights @ v
+        elif self.cfg.inference_chunk_size and not self.training and not torch.is_grad_enabled():
+            attended = torch.cat(
+                [
+                    F.scaled_dot_product_attention(chunk, k, v, attn_mask=mask)
+                    for chunk in q.split(self.cfg.inference_chunk_size, dim=2)
+                ],
+                dim=2,
+            )
         else:
             attended = F.scaled_dot_product_attention(
                 q, k, v, attn_mask=mask, dropout_p=self.dropout.p if self.training else 0.0

@@ -22,6 +22,8 @@ from graft_net.utils.tensor import masked_softmax
 
 @dataclass
 class TopologyOutput:
+    """Chunked inference returns empty adjacency tensors and retains scalar diagnostics."""
+
     graph_state: Tensor  # (B, N, D) post-aggregation node representations
     soft_adjacency: Tensor  # (B, N, N) softmax-normalised edge weights
     hard_adjacency: Tensor  # (B, N, N) bool top-k adjacency
@@ -47,6 +49,10 @@ class LatentTopologyModule(nn.Module):
         self, x: Tensor, attention_mask: Tensor | None = None, observed: Tensor | None = None
     ) -> TopologyOutput:
         b, n, _d = x.shape
+
+        chunk = self.cfg.inference_chunk_size
+        if chunk and n > chunk and not self.training and not torch.is_grad_enabled():
+            return self._chunked(x, attention_mask, observed, chunk)
 
         if not self.cfg.use_latent_topology:
             zeros = torch.zeros_like(x)
@@ -84,8 +90,7 @@ class LatentTopologyModule(nn.Module):
             adjacency = hard_weights + (soft_adj - soft_adj.detach())
 
         # Diagnostics
-        eps = 1e-8
-        entropy = -(soft_adj.float() * (soft_adj.float() + eps).log()).sum(-1)
+        entropy = self._entropy(soft_adj)
         degree = hard_adj.float().sum(-1)
         if attention_mask is not None:
             entropy, degree = entropy[attention_mask], degree[attention_mask]
@@ -106,3 +111,60 @@ class LatentTopologyModule(nn.Module):
             graph_entropy=entropy.mean(),
             mean_degree=degree.mean(),
         )
+
+    @staticmethod
+    def _entropy(probabilities: Tensor) -> Tensor:
+        p = probabilities.float()
+        return -(p * p.clamp(min=1e-8).log()).sum(-1)
+
+    def _chunked(
+        self, x: Tensor, mask: Tensor | None, observed: Tensor | None, chunk: int
+    ) -> TopologyOutput:
+        """Restrict intermediate edge storage to one tile of receiver rows."""
+        b, n, _ = x.shape
+        empty = x.new_empty((b, 0, n))
+        if not self.cfg.use_latent_topology:
+            return TopologyOutput(
+                torch.zeros_like(x), empty, empty.bool(), x.new_zeros(()), x.new_ones(())
+            )
+        receivers, senders = self.edge_scorer.project(x)
+        messages = self.message_passing.msg_proj(x)
+        nodes = torch.arange(n, device=x.device)
+        batches = torch.arange(b, device=x.device)[:, None, None]
+        parts, entropies, degrees = [], [], []
+        for start in range(0, n, chunk):
+            rows = slice(start, start + chunk)
+            scores = self.edge_scorer.score(receivers[:, rows], senders)
+            valid = torch.ones_like(scores, dtype=torch.bool)
+            if mask is not None:
+                valid = mask[:, rows, None] & mask[:, None, :]
+            if observed is not None:
+                valid = valid & ((observed[:, rows] > 0) | (nodes[rows, None] == nodes[None, :]))
+            probs = masked_softmax(scores, valid)
+            entropies.append(self._entropy(probs))
+            if observed is None:
+                indices = (
+                    scores.masked_fill(~valid, -torch.inf)
+                    .topk(min(self.cfg.topology_topk, n), dim=-1)
+                    .indices
+                )
+                keep = valid.gather(-1, indices)
+                degrees.append(keep.float().sum(-1))
+                selected = messages[batches, indices]
+                parts.append(
+                    (selected * keep.unsqueeze(-1)).sum(-2)
+                    / keep.sum(-1, keepdim=True).clamp(min=1)
+                )
+            else:
+                degrees.append(valid.float().sum(-1))
+                weights = probs.to(messages.dtype)
+                parts.append(
+                    torch.bmm(weights, messages) / weights.sum(-1, keepdim=True).clamp(min=1)
+                )
+        graph = self.message_passing.out_proj(torch.cat(parts, dim=1))
+        graph = self.gate(torch.cat([x, graph], dim=-1)) * graph
+        entropy, degree = torch.cat(entropies, dim=1), torch.cat(degrees, dim=1)
+        if mask is not None:
+            graph = graph * mask.unsqueeze(-1)
+            entropy, degree = entropy[mask], degree[mask]
+        return TopologyOutput(graph, empty, empty.bool(), entropy.mean(), degree.mean())

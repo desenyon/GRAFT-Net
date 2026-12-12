@@ -119,3 +119,31 @@ def test_two_workers_resume_in_sync(tmp_path, monkeypatch):
 
     monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo0" if sys.platform == "darwin" else "lo")
     torch.multiprocessing.spawn(_worker, args=(tmp_path,), nprocs=2)
+
+
+@pytest.mark.parametrize("scorer", ["bilinear", "mlp"])
+@pytest.mark.parametrize("observed", [True, False])
+def test_chunked_inference_matches_dense_diagnostics(scorer, observed):
+    from graft_net.models.backbone import GraftNetBackbone
+
+    torch.manual_seed(42)
+    cfg = replace(
+        GraftNetConfig().smoke_test_variant(),
+        topology_scorer=scorer,
+        observed_graph=observed,
+        gated_attention=True,
+    )
+    model = GraftNetBackbone(cfg).eval()
+    x = torch.randn(3, 11, 32)
+    mask = torch.arange(11)[None, :] < torch.tensor([1, 7, 11])[:, None]
+    adj = torch.rand(3, 11, 11) > 0.5 if observed else None
+    with torch.inference_mode():
+        reference = model(x, mask, adj)
+        cfg.inference_chunk_size = 3
+        tiled = model(x, mask, adj)
+    torch.testing.assert_close(tiled.hidden, reference.hidden)
+    for a, b in zip(tiled.all_block_outputs, reference.all_block_outputs, strict=True):
+        assert a.topo_out.soft_adjacency.numel() == 0
+        torch.testing.assert_close(a.topo_out.mean_degree, b.topo_out.mean_degree)
+        torch.testing.assert_close(a.topo_out.graph_entropy, b.topo_out.graph_entropy)
+    assert model(x, mask, adj).all_block_outputs[0].topo_out.soft_adjacency.numel() > 0

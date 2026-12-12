@@ -29,3 +29,4 @@ gated_attention: false
 topology_scorer: mlp
 ridge_skip: false
 activation_checkpointing: false
+inference_chunk_size: null

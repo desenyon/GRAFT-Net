@@ -36,6 +36,7 @@ class GraftNetConfig:
     utility_probes: int | None = None
     gated_attention: bool = False
     activation_checkpointing: bool = False
+    inference_chunk_size: int | None = None
     topology_scorer: str = "mlp"
 
     # Loss weights
@@ -87,6 +88,10 @@ class GraftNetConfig:
         for name in positive:
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive")
+        if self.inference_chunk_size is not None and (
+            type(self.inference_chunk_size) is not int or self.inference_chunk_size < 1
+        ):
+            raise ValueError("inference_chunk_size must be a positive integer")
         if self.embed_dim % self.num_heads:
             raise ValueError("embed_dim must be divisible by num_heads")
         if self.experts_topk > self.num_experts:

@@ -25,11 +25,17 @@ class MLPEdgeScorer(nn.Module):
         Returns:
             scores: (B, N, N) unnormalised edge logits
         """
+        return self.score(*self.project(x))
+
+    def project(self, x: Tensor) -> tuple[Tensor, Tensor]:
         # W[x_i, x_j] = W_i x_i + W_j x_j. Preserve the old checkpoint layout.
         first = self.net[0]
         assert isinstance(first, nn.Linear)
         left, right = first.weight.chunk(2, dim=1)
-        pair = F.linear(x, left, first.bias).unsqueeze(2) + F.linear(x, right).unsqueeze(1)
+        return F.linear(x, left, first.bias), F.linear(x, right)
+
+    def score(self, receivers: Tensor, senders: Tensor) -> Tensor:
+        pair = receivers.unsqueeze(2) + senders.unsqueeze(1)
         return self.net[2](self.net[1](pair)).squeeze(-1)
 
 
@@ -43,4 +49,10 @@ class BilinearEdgeScorer(nn.Module):
         self.scale = hidden_dim**-0.5
 
     def forward(self, x: Tensor) -> Tensor:
-        return (self.receiver(x) @ self.sender(x).transpose(-1, -2)) * self.scale
+        return self.score(*self.project(x))
+
+    def project(self, x: Tensor) -> tuple[Tensor, Tensor]:
+        return self.receiver(x), self.sender(x)
+
+    def score(self, receivers: Tensor, senders: Tensor) -> Tensor:
+        return (receivers @ senders.transpose(-1, -2)) * self.scale
