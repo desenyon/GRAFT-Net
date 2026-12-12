@@ -99,3 +99,42 @@ def test_ett_forecast_best_and_resume(tmp_path: Path, local_ett):
     local_ett.write_text("changed")
     with pytest.raises(ValueError, match="SHA-256"):
         Trainer.from_checkpoint(tmp_path / "best.pt")
+
+
+def test_study_restores_best_and_records_true_variants(local_ett, tmp_path):
+    from hydra import compose, initialize_config_dir
+    from scripts.run_forecast_study import study
+
+    from tests.integration.test_experiment_factory import CONFIGS
+
+    with initialize_config_dir(config_dir=CONFIGS, version_base="1.3"):
+        cfg = compose(
+            "forecast_study",
+            overrides=[
+                f"output_dir={tmp_path}",
+                f"task.data_dir={tmp_path}",
+                "task.context_len=24",
+                "task.horizon=2",
+                "compute.batch_size=512",
+                "training.num_epochs=1",
+                "study.datasets=[ETTh1]",
+                "study.seeds=[42]",
+                "study.variants=[graft_ridge,no_utility]",
+            ],
+        )
+    result = study(cfg)["results"]["ETTh1"]
+    assert result["origins"] == [8615, 2879, 2879]
+    assert len(result["runs"]) == 6
+    for row in result["runs"]:
+        assert len(row["test"]["mse_by_lead"]) == 2
+        assert len(row["test"]["mse_by_channel"]) == 7
+        if row["seed"] is not None:
+            model_path = tmp_path / "ETTh1" / row["variant"] / "42" / "best.pt"
+            saved = torch.load(model_path, weights_only=True)
+            assert saved["model_config"]["ridge_skip"]
+            assert (saved["model_config"]["lambda_grad"] > 0) == (row["variant"] == "graft_ridge")
+            trainer = Trainer.from_checkpoint(model_path)
+            assert trainer.evaluate("test")["test/mse"] == pytest.approx(row["test"]["mse"])
+    cfg.study.seeds = [1, 1]
+    with pytest.raises(ValueError, match="unique"):
+        study(cfg)

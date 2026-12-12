@@ -1,0 +1,13 @@
+defaults:
+  - config
+  - override model: efficient
+  - override compute: forecast
+  - override task: ett
+  - _self_
+task:
+  context_len: 336
+  horizon: 96
+study:
+  datasets: [ETTh1, ETTh2]
+  seeds: [17, 42, 73]
+  variants: [transformer, graft, transformer_ridge, graft_ridge, no_utility, full_utility]
