@@ -9,10 +9,11 @@ from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Dataset, random_split
 
 from graft_net.data.classification import REAL_TASKS, classification_data, collate_graphs
-from graft_net.data.ett import CHANNELS, DIGESTS, ForecastWindows, load_ett
+from graft_net.data.ett import CHANNELS, DIGESTS, ForecastSplits, ForecastWindows, load_ett
 from graft_net.data.graph_synthetic import SyntheticGraphDataset
 from graft_net.data.relational import AssociativeRecall, EdgeMatch
 from graft_net.data.sequence_synthetic import SyntheticSequenceDataset
+from graft_net.data.series import csv_splits
 from graft_net.data.time_series_synthetic import SyntheticTimeSeriesDataset
 from graft_net.models.baselines.ridge import fit_ridge
 from graft_net.models.config import GraftNetConfig
@@ -28,6 +29,8 @@ TASK_NAMES = ("sequence_classification", "time_series_forecasting", "graph_predi
 
 
 def resolve_model_config(config: DictConfig) -> GraftNetConfig:
+    if config.task.dataset == "csv" and config.task.columns is None:
+        csv_splits(config.task)
     values = OmegaConf.to_container(config.model, resolve=True)
     if not isinstance(values, dict):
         raise ValueError("model must be a mapping")
@@ -40,7 +43,9 @@ def resolve_model_config(config: DictConfig) -> GraftNetConfig:
         task_name=config.task.name,
         num_classes=config.task.get("num_classes", 10),
         forecast_horizon=config.task.get("horizon", 12),
-        input_features=config.task.get("input_features", 7),
+        input_features=len(config.task.columns)
+        if config.task.dataset == "csv"
+        else config.task.get("input_features", 7),
         node_input_dim=config.task.get("embed_dim_nodes"),
         observed_graph=config.task.get("observed_graph", config.task.dataset == "edge_match"),
         query_readout=config.task.dataset == "recall",
@@ -51,7 +56,9 @@ def resolve_model_config(config: DictConfig) -> GraftNetConfig:
     return GraftNetConfig(**model_values)
 
 
-def build_loaders(config: DictConfig, cfg: GraftNetConfig) -> tuple[DataLoader, DataLoader]:
+def build_loaders(
+    config: DictConfig, cfg: GraftNetConfig, csv_data: ForecastSplits | None = None
+) -> tuple[DataLoader, DataLoader]:
     task = config.task
     if int(config.compute.batch_size) <= 0:
         raise ValueError("Dataset sizes and batch_size must be positive")
@@ -76,6 +83,9 @@ def build_loaders(config: DictConfig, cfg: GraftNetConfig) -> tuple[DataLoader, 
         splits = load_ett(Path(task.data_dir), task.dataset, length, cfg.forecast_horizon)
         train: Dataset = splits.train
         val: Dataset = splits.val
+    elif task.dataset == "csv":
+        data = csv_data or csv_splits(task)
+        train, val = data.train, data.val
     elif task.dataset in REAL_TASKS:
         if cfg.task_name != REAL_TASKS[task.dataset] or cfg.num_classes != 2:
             raise ValueError("Expected matching binary classification task")
@@ -88,7 +98,9 @@ def build_loaders(config: DictConfig, cfg: GraftNetConfig) -> tuple[DataLoader, 
     elif task.dataset in ("synthetic", "edge_match", "recall"):
         train, val = _synthetic_splits(task, cfg, length)
     else:
-        raise ValueError(f"Choose synthetic, edge_match, recall or one of {tuple(DIGESTS)}")
+        raise ValueError(
+            f"Choose synthetic, edge_match, recall, csv or one of {(*DIGESTS, *REAL_TASKS)}"
+        )
     loader_args: dict[str, Any] = {
         "batch_size": int(config.compute.batch_size),
         "collate_fn": collate_graphs if task.dataset == "imdb_binary" else None,
@@ -155,13 +167,14 @@ def _synthetic_splits(
 def build_trainer(config: DictConfig, output_dir: Path | None = None) -> "Trainer":
     from graft_net.train.trainer import Trainer
 
+    data = csv_splits(config.task) if config.task.dataset == "csv" else None
     cfg = resolve_model_config(config)
     threads = int(config.compute.get("num_threads", 1))
     if threads <= 0:
         raise ValueError("num_threads must be positive")
     torch.set_num_threads(threads)
     set_seed(cfg.seed)
-    train, val = build_loaders(config, cfg)
+    train, val = build_loaders(config, cfg, data)
     model_type = {
         "sequence_classification": SequenceClassificationModel,
         "time_series_forecasting": TimeSeriesForecastingModel,

@@ -1,0 +1,12 @@
+name: time_series_forecasting
+dataset: csv
+path: ???
+context_len: 336
+horizon: 96
+variate_tokens: true
+train_end: null
+val_end: null
+sha256: null
+columns: null
+step_seconds: null
+prefix_sha256: null

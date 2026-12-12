@@ -205,6 +205,10 @@ class Trainer:
                 test_data: torch.utils.data.Dataset = load_ett(
                     Path(task.data_dir), task.dataset, task.context_len, task.horizon
                 ).test
+            elif task.dataset == "csv":
+                from graft_net.data.series import csv_splits
+
+                test_data = csv_splits(task).test
             elif task.dataset in REAL_TASKS:
                 test_data = classification_data(Path(task.data_dir), task.dataset, "test")
             else:

@@ -11,6 +11,7 @@ import torch
 from torch import Tensor
 
 from graft_net.data.ett import CHANNELS, DIGESTS, load_ett
+from graft_net.data.series import read_series
 from graft_net.eval.forecast import references, score
 from graft_net.models.config import GraftNetConfig
 from graft_net.tasks.time_series_forecasting import TimeSeriesForecastingModel
@@ -33,27 +34,47 @@ def read_context(path: Path, context: int) -> tuple[datetime, Tensor]:
     return times[-1], values
 
 
-def write_predictions(output: Path, last: datetime, prediction: Tensor) -> None:
+def write_predictions(
+    output: Path,
+    last: datetime,
+    prediction: Tensor,
+    columns: tuple[str, ...] = CHANNELS,
+    step: timedelta = timedelta(hours=1),
+) -> None:
     if not torch.isfinite(prediction).all():
         raise ValueError("Non-finite forecast")
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(["date", *CHANNELS])
+        writer.writerow(["date", *columns])
         for lead, values in enumerate(prediction.tolist(), start=1):
-            writer.writerow([last + timedelta(hours=lead), *values])
+            writer.writerow([last + step * lead, *values])
 
 
 @torch.inference_mode()
 def forecast(checkpoint: Path, source: Path, output: Path) -> None:
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     task = saved["experiment_config"]["task"]
-    if task["dataset"] not in DIGESTS:
-        raise ValueError("Expected an hourly ETT checkpoint")
+    columns = CHANNELS
+    step = timedelta(hours=1)
+    if task["dataset"] == "csv":
+        series = read_series(source)
+        columns = tuple(task["columns"])
+        step = timedelta(seconds=task["step_seconds"])
+        if (
+            columns != series.columns
+            or step != series.step
+            or len(series.values) < task["context_len"]
+        ):
+            raise ValueError("Expected training columns, cadence and enough context")
+        last, raw = series.last, series.values[-task["context_len"] :].float()
+    elif task["dataset"] in DIGESTS:
+        last, raw = read_context(source, task["context_len"])
+    else:
+        raise ValueError("Expected an ETT or CSV checkpoint")
     model = TimeSeriesForecastingModel(cfg=GraftNetConfig(**saved["model_config"]))
     model.load_state_dict(saved["model_state"])
     model.eval()
-    last, raw = read_context(source, task["context_len"])
     if "normalization" in saved:
         mean, scale = saved["normalization"]
     else:
@@ -63,7 +84,7 @@ def forecast(checkpoint: Path, source: Path, output: Path) -> None:
         mean, scale = data.mean, data.scale
     inputs = ((raw - mean) / scale).unsqueeze(0)
     prediction = model({"inputs": inputs})["predictions"][0] * scale + mean
-    write_predictions(output, last, prediction)
+    write_predictions(output, last, prediction, columns, step)
 
 
 @torch.inference_mode()
