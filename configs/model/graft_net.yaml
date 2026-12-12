@@ -28,3 +28,4 @@ utility_probes: null
 gated_attention: false
 topology_scorer: mlp
 ridge_skip: false
+activation_checkpointing: false

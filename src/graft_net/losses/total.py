@@ -65,7 +65,9 @@ def compute_total_loss(
     losses["balance"] = (
         outputs["balance_loss"]
         if "balance_loss" in outputs
-        else load_balance_loss(outputs.get("expert_probs", outputs["routing_scores"]))
+        else load_balance_loss(
+            outputs["expert_probs"] if "expert_probs" in outputs else outputs["routing_scores"]
+        )
     )
 
     losses["total"] = (

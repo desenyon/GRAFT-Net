@@ -10,6 +10,8 @@ evaluation_split: val
 resume_from: null
 training:
   save_best: true
+  accumulation_steps: 1
+  patience: null
   num_epochs: ${compute.max_epochs}
 ablation:
   num_epochs: ${training.num_epochs}

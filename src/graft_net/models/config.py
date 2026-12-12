@@ -35,6 +35,7 @@ class GraftNetConfig:
     # None gives the reference all-expert training target.
     utility_probes: int | None = None
     gated_attention: bool = False
+    activation_checkpointing: bool = False
     topology_scorer: str = "mlp"
 
     # Loss weights

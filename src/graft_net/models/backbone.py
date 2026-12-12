@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 from torch import Tensor
+from torch.utils.checkpoint import checkpoint
 
 from graft_net.models.block import BlockOutput, GraftBlock
 from graft_net.models.config import GraftNetConfig
@@ -62,7 +63,10 @@ class GraftNetBackbone(nn.Module):
 
         block_outputs: list[BlockOutput] = []
         for block in self.blocks:
-            bout = block(x, attention_mask=attention_mask, adjacency=adjacency)
+            if self.cfg.activation_checkpointing and self.training and torch.is_grad_enabled():
+                bout = checkpoint(block, x, attention_mask, adjacency, use_reentrant=False)
+            else:
+                bout = block(x, attention_mask=attention_mask, adjacency=adjacency)
             x = bout.hidden
             block_outputs.append(bout)
 

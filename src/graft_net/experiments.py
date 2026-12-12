@@ -20,6 +20,7 @@ from graft_net.models.config import GraftNetConfig
 from graft_net.tasks.graph_prediction import GraphPredictionModel
 from graft_net.tasks.sequence_classification import SequenceClassificationModel
 from graft_net.tasks.time_series_forecasting import TimeSeriesForecastingModel
+from graft_net.train.parallel import primary, world_size
 from graft_net.utils.seeding import set_seed
 
 if TYPE_CHECKING:
@@ -208,7 +209,8 @@ def run_experiment(config: DictConfig, num_epochs: int, output_dir: Path) -> dic
         "task": trainer.cfg.task_name,
         "backbone": type(trainer.model.backbone).__name__,
         "seed": trainer.cfg.seed,
-        "epochs": num_epochs,
+        "epochs": len(history["val/task_loss"]),
+        "world_size": world_size(),
         "best_epoch": history["val/task_loss"].index(min(history["val/task_loss"])) + 1,
         "best_checkpoint": str((output_dir / "best.pt").resolve())
         if config.get("training", {}).get("save_best", False)
@@ -219,7 +221,8 @@ def run_experiment(config: DictConfig, num_epochs: int, output_dir: Path) -> dic
         "history": history,
         "environment": environment(str(trainer.device)),
     }
-    (output_dir / "metrics.json").write_text(json.dumps(result, indent=2))
+    if primary():
+        (output_dir / "metrics.json").write_text(json.dumps(result, indent=2))
     return result
 
 
