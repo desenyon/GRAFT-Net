@@ -30,6 +30,23 @@ FILES = {
 REAL_TASKS = {"forda": "sequence_classification", "imdb_binary": "graph_prediction"}
 
 
+def sensor_features(values: Tensor) -> Tensor:
+    if values.ndim != 2 or values.shape[1] != 500 or not torch.isfinite(values).all():
+        raise ValueError("Expected 500 finite samples per record")
+    windows = values.unfold(1, 100, 25)
+    return torch.fft.rfft(windows * torch.hann_window(100), dim=-1).abs().log1p()
+
+
+def graph_features(adj: Tensor) -> Tensor:
+    """Structural features computed on each unpadded, undirected graph."""
+    n = len(adj)
+    deg = adj.sum(1)
+    clustering = ((adj @ adj) * adj).sum(1) / (deg * (deg - 1)).clamp_min(1)
+    return torch.stack(
+        (deg.log1p(), deg / max(n - 1, 1), clustering, torch.full_like(deg, n).log()), 1
+    )
+
+
 class SensorSeries(Dataset[dict[str, Tensor]]):
     """500 observations per record, with fixed-width local spectral features."""
 
@@ -37,9 +54,7 @@ class SensorSeries(Dataset[dict[str, Tensor]]):
         with path.open() as file:
             records = torch.tensor([[float(v) for v in line.split()] for line in file])
         self.labels = (records[:, 0] > 0).long()
-        windows = records[:, 1:].unfold(1, 100, 25)
-        spectrum = torch.fft.rfft(windows * torch.hann_window(100), dim=-1)
-        self.inputs = spectrum.abs().log1p()
+        self.inputs = sensor_features(records[:, 1:])
 
     def __len__(self) -> int:
         return len(self.labels)
@@ -80,13 +95,8 @@ class SocialGraphs(Dataset[dict[str, Tensor]]):
                 if len(neighbors) != degree:
                     raise ValueError("Invalid graph neighbor list")
                 adj[node, neighbors] = 1
-            deg = adj.sum(1)
-            groups[tuple(sorted(deg.long().tolist()))].append(i)
-            # Structural features are local to one graph. No fitted statistics.
-            clustering = ((adj @ adj) * adj).sum(1) / (deg * (deg - 1)).clamp_min(1)
-            x = torch.stack(
-                (deg.log1p(), deg / max(n - 1, 1), clustering, torch.full_like(deg, n).log()), 1
-            )
+            groups[tuple(sorted(adj.sum(1).long().tolist()))].append(i)
+            x = graph_features(adj)
             self.samples.append(
                 {"node_features": x, "adjacency": adj, "labels": torch.tensor(label)}
             )
@@ -127,12 +137,10 @@ def collate_graphs(samples: list[dict[str, Tensor]]) -> dict[str, Tensor]:
         count = len(sample["node_features"])
         mask[i, :count] = True
         adj[i, :count, :count] = sample["adjacency"]
-    return {
-        "node_features": x,
-        "adjacency": adj,
-        "attention_mask": mask,
-        "labels": torch.stack([s["labels"] for s in samples]),
-    }
+    result = {"node_features": x, "adjacency": adj, "attention_mask": mask}
+    if any("labels" in sample for sample in samples):
+        result["labels"] = torch.stack([s["labels"] for s in samples])
+    return result
 
 
 def classification_data(directory: Path, name: str, split: str) -> Dataset:

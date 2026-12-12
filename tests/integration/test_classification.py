@@ -89,3 +89,52 @@ def test_padding_does_not_change_graph_logits(name):
     b["adjacency"][0, :, 3:] = 1
     with torch.inference_mode():
         torch.testing.assert_close(model(a)["logits"], model(b)["logits"][:1])
+
+
+@pytest.mark.parametrize("dataset", ["forda", "imdb_binary"])
+def test_standalone_prediction_without_benchmark_files(tmp_path, dataset):
+    import json
+    from dataclasses import asdict
+
+    from scripts.classify import classify
+
+    from graft_net.tasks.sequence_classification import SequenceClassificationModel
+
+    cfg = replace(
+        GraftNetConfig().smoke_test_variant(),
+        num_classes=2,
+        max_seq_len=17,
+        spectral_input=dataset == "forda",
+        observed_graph=dataset == "imdb_binary",
+        node_input_dim=4,
+    )
+    if dataset == "forda":
+        model = SequenceClassificationModel(cfg=cfg)
+        records = [{"samples": list(range(500))}]
+        bad = {"samples": [1]}
+    else:
+        model = GraphPredictionModel(cfg=cfg)
+        records = [{"nodes": 1, "edges": []}, {"nodes": 3, "edges": [[0, 2]]}]
+        bad = {"nodes": 3, "edges": [[0, 3]]}
+    checkpoint, source, output = (tmp_path / s for s in ("model.pt", "new.jsonl", "labels.jsonl"))
+    torch.save(
+        {
+            "model_config": asdict(cfg),
+            "model_state": model.state_dict(),
+            "experiment_config": {"task": {"dataset": dataset}},
+        },
+        checkpoint,
+    )
+    source.write_text("".join(json.dumps(v) + "\n" for v in records))
+    classify(checkpoint, source, output)
+    predictions = [json.loads(s) for s in output.read_text().splitlines()]
+    assert len(predictions) == len(records)
+    for row in predictions:
+        assert sum(row["scores"].values()) == pytest.approx(1.0)
+        assert str(row["label"]) == max(row["scores"], key=row["scores"].get)
+    with pytest.raises(FileExistsError):
+        classify(checkpoint, source, output)
+    source.write_text(json.dumps(bad))
+    with pytest.raises(ValueError):
+        classify(checkpoint, source, tmp_path / "bad.jsonl")
+    assert not (tmp_path / "bad.jsonl").exists()

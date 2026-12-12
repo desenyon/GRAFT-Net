@@ -66,6 +66,15 @@ python scripts/train.py compute=classify task=imdb_binary model=efficient output
 
 The fetcher pins all three source files by SHA-256. FordA uses short-window spectra. IMDB-BINARY batches use node masks and keep identical degree sequences in one split. See [protocols, ablations and reproduction commands](docs/field-study.md).
 
+### Predict unlabeled records
+
+```bash
+python scripts/classify.py --checkpoint outputs/sensor/best.pt signals.jsonl outputs/sensor.jsonl
+python scripts/classify.py --checkpoint outputs/graphs/best.pt graphs.jsonl outputs/graphs.jsonl
+```
+
+Supply one JSON object per line. Each sensor object needs a `samples` array with 500 finite numbers in the same units and preprocessing as FordA. A graph can look like `{"nodes":3,"edges":[[0,1],[1,2]]}`. Edges are undirected and use zero-based indices. Isolated nodes are allowed. The node count must fit the checkpoint. The output preserves record order and contains the predicted label and two softmax scores. FordA labels are −1 and 1. IMDB-BINARY uses 0 and 1. Scores are uncalibrated. Prediction runs without the training files.
+
 ## Train on two workers
 
 ```bash
