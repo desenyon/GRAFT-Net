@@ -50,7 +50,7 @@ class GraftBlock(nn.Module):
     def forward(self, x: Tensor, attention_mask: Tensor | None = None) -> BlockOutput:
         # 1. Pre-norm + predictive attention + residual
         normed = self.norm1(x)
-        attn_out = self.attention(normed, attention_mask=attention_mask)
+        attn_out = self.attention(normed, attention_mask=attention_mask, need_weights=False)
         x = x + self.dropout(attn_out.attended)
 
         # 2. Pre-norm + latent topology + residual
@@ -59,12 +59,11 @@ class GraftBlock(nn.Module):
 
         # 3. Gated fusion of attention and topology streams
         gate = self.fusion_gate(torch.cat([attn_out.attended, topo_out.graph_state], dim=-1))
-        fused = attn_out.attended + gate * topo_out.graph_state
-        x = x + self.dropout(fused - attn_out.attended)  # add delta cleanly
+        x = x + self.dropout(gate * topo_out.graph_state)
 
         # 4. Pre-norm + experts + residual
         normed = self.norm3(x)
-        expert_out = self.experts(normed)
+        expert_out = self.experts(normed, attention_mask)
         x = x + self.dropout(expert_out.output)
 
         return BlockOutput(hidden=x, attn_out=attn_out, topo_out=topo_out, expert_out=expert_out)

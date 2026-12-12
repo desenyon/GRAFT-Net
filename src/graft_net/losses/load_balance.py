@@ -6,7 +6,7 @@ import torch.nn.functional as F
 from torch import Tensor
 
 
-def load_balance_loss(routing_scores: Tensor) -> Tensor:
+def load_balance_loss(routing_scores: Tensor, expert_load: Tensor | None = None) -> Tensor:
     """Encourage uniform expert utilisation.
 
     Uses the auxiliary loss from Switch Transformer:
@@ -15,16 +15,14 @@ def load_balance_loss(routing_scores: Tensor) -> Tensor:
           P_i = mean routing probability for expert i.
 
     Args:
+        expert_load: Measured top-k assignment fractions. Defaults to top-1.
         routing_scores: (B, N, E) unnormalised logits.
 
     Returns:
         Scalar load-balance penalty.
     """
-    probs = F.softmax(routing_scores, dim=-1)  # (B, N, E)
+    probs = F.softmax(routing_scores.float(), dim=-1)  # (B, N, E)
     _b, _n, e = probs.shape
-    # Fraction of tokens selecting each expert (via argmax)
-    expert_idx = probs.argmax(-1)  # (B, N)
-    one_hot = F.one_hot(expert_idx, num_classes=e).float()  # (B, N, E)
-    f_i = one_hot.mean(dim=(0, 1))  # (E,)
-    p_i = probs.mean(dim=(0, 1))  # (E,)
-    return e * (f_i * p_i).sum()
+    if expert_load is None:
+        expert_load = F.one_hot(probs.argmax(-1), num_classes=e).float().mean(dim=(0, 1))
+    return e * (expert_load.detach() * probs.mean(dim=(0, 1))).sum()

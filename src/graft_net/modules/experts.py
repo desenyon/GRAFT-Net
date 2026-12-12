@@ -13,6 +13,7 @@ import torch.nn as nn
 from torch import Tensor
 
 from graft_net.models.config import GraftNetConfig
+from graft_net.routing.dispatch import add_probes, dispatch
 from graft_net.routing.gradient_router import topk_route
 
 
@@ -22,7 +23,8 @@ class ExpertOutput:
     routing_scores: Tensor  # (B, N, E) predicted utility logits
     selected_experts: Tensor  # (B, N, k) indices of chosen experts
     expert_load: Tensor  # (E,) fraction of tokens routed to each expert
-    expert_values: Tensor | None = None  # detached candidate outputs (B, N, E, D)
+    expert_values: Tensor | None = None  # detached candidate outputs (B, N, candidates, D)
+    candidate_indices: Tensor | None = None
 
 
 class _Expert(nn.Module):
@@ -68,7 +70,7 @@ class GradientRoutedExperts(nn.Module):
             nn.Linear(cfg.expert_hidden_dim, d),
         )
 
-    def forward(self, x: Tensor) -> ExpertOutput:
+    def forward(self, x: Tensor, mask: Tensor | None = None) -> ExpertOutput:
         b, n, _d = x.shape
         e = self.cfg.num_experts
         k = self.cfg.experts_topk
@@ -87,21 +89,30 @@ class GradientRoutedExperts(nn.Module):
 
         weights, indices = topk_route(routing_scores, k=k)  # (B,N,k), (B,N,k)
 
-        # Dense candidate evaluation provides counterfactual values for utility
-        # supervision. Dispatch is top-k, but this reference implementation is
-        # deliberately not a sparse-compute MoE kernel.
-        values = torch.stack([expert(x) for expert in self.experts], dim=-2)
-        dense_weights = torch.zeros_like(routing_scores).scatter(-1, indices, weights)
-        output = (dense_weights.unsqueeze(-1) * values).sum(-2)
-        expert_counts = torch.bincount(indices.flatten(), minlength=e).to(x.dtype)
-
-        total = expert_counts.sum().clamp(min=1.0)
-        expert_load = expert_counts / total
+        supervise = self.training and torch.is_grad_enabled() and self.cfg.lambda_grad > 0
+        probes = self.cfg.utility_probes
+        candidates = None
+        if supervise and probes is None:
+            # Exact all-expert reference. Keep candidates in expert ID order.
+            values = torch.stack([expert(x) for expert in self.experts], dim=-2)
+            dense_weights = torch.zeros_like(routing_scores).scatter(-1, indices, weights)
+            output = (dense_weights.unsqueeze(-1) * values).sum(-2)
+        else:
+            slots = add_probes(indices, e, probes) if supervise and probes else indices
+            values = dispatch(x, slots, self.experts, mask)
+            output = (weights.unsqueeze(-1) * values[..., :k, :]).sum(-2)
+            if supervise:
+                candidates = slots
+        if mask is not None:
+            output = output.masked_fill(~mask.unsqueeze(-1), 0)
+        selected = indices if mask is None else indices[mask]
+        counts = torch.bincount(selected.flatten(), minlength=e).float()
 
         return ExpertOutput(
             output=output,
             routing_scores=routing_scores,
             selected_experts=indices,
-            expert_load=expert_load,
-            expert_values=values.detach(),
+            expert_load=counts / counts.sum().clamp(min=1),
+            expert_values=values.detach() if supervise else None,
+            candidate_indices=candidates,
         )

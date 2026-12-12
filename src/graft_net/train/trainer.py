@@ -228,7 +228,7 @@ class Trainer:
 
     def load_checkpoint(self, path: Path, *, restore_rng: bool = True) -> None:
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
-        if "model_config" in ckpt and ckpt["model_config"] != asdict(self.cfg):
+        if "model_config" in ckpt and GraftNetConfig(**ckpt["model_config"]) != self.cfg:
             raise ValueError("Checkpoint model config differs; use Trainer.from_checkpoint()")
         self.model.load_state_dict(ckpt["model_state"])
         if "optimizer_state" in ckpt:

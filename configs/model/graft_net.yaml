@@ -24,3 +24,6 @@ warmup_steps: 0
 max_grad_norm: 1.0
 use_amp: ${compute.use_amp}
 seed: ${seed}
+utility_probes: null
+gated_attention: false
+topology_scorer: mlp

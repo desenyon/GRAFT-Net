@@ -6,8 +6,10 @@ from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch import Tensor
+
+from graft_net.routing.dispatch import dispatch
+from graft_net.routing.gradient_router import topk_route
 
 
 @dataclass
@@ -40,17 +42,10 @@ class _MoEFFN(nn.Module):
             ]
         )
 
-    def forward(self, x: Tensor) -> Tensor:
-        _b, _n, _d = x.shape
-        scores = self.router(x)  # (B, N, E)
-        topk_scores, topk_idx = scores.topk(self.k, dim=-1)
-        weights = F.softmax(topk_scores, dim=-1)  # (B, N, k)
-        out = torch.zeros_like(x)
-        for ei, expert in enumerate(self.experts):
-            mask = (topk_idx == ei).float()  # (B, N, k)
-            w = (weights * mask).sum(-1, keepdim=True)  # (B, N, 1)
-            out += w * expert(x)
-        return out
+    def forward(self, x: Tensor, mask: Tensor | None = None) -> Tensor:
+        weights, indices = topk_route(self.router(x), self.k)
+        values = dispatch(x, indices, self.experts, mask)
+        return (weights.unsqueeze(-1) * values).sum(-2)
 
 
 class MoETransformerBlock(nn.Module):
@@ -80,7 +75,7 @@ class MoETransformerBlock(nn.Module):
             need_weights=False,
         )
         x = x + self.drop(attn_out)
-        x = x + self.drop(self.moe(self.norm2(x)))
+        x = x + self.drop(self.moe(self.norm2(x), attention_mask))
         return x
 
 

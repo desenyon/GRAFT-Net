@@ -45,6 +45,7 @@ def auxiliary_outputs(
         scores = block.expert_out.routing_scores
         adjacency = block.topo_out.soft_adjacency
         routing_target = torch.zeros_like(scores)
+        candidates = block.expert_out.candidate_indices
         if gradients:
             values = block.expert_out.expert_values
             assert values is not None
@@ -61,7 +62,11 @@ def auxiliary_outputs(
             routing_targets=routing_target,
             soft_adjacency=adjacency,
         )
+        if candidates is not None:
+            result["candidate_indices"] = candidates
+        utility_scores = scores if candidates is None else scores.gather(-1, candidates)
         if mask is not None:
+            utility_scores = utility_scores[mask]
             future, target = future[mask], target[mask]
             scores, routing_target = scores[mask].unsqueeze(0), routing_target[mask].unsqueeze(0)
             adjacency = adjacency[mask]
@@ -74,11 +79,13 @@ def auxiliary_outputs(
                 blocks
             )
         if cfg.use_gradient_routing:
-            result["balance_loss"] = result["balance_loss"] + load_balance_loss(scores) / len(
-                blocks
-            )
+            result["balance_loss"] = result["balance_loss"] + load_balance_loss(
+                scores, block.expert_out.expert_load
+            ) / len(blocks)
             if gradients:
                 result["grad_routing_loss"] = result[
                     "grad_routing_loss"
-                ] + gradient_prediction_loss(scores, routing_target) / len(blocks)
+                ] + gradient_prediction_loss(
+                    utility_scores.reshape_as(routing_target), routing_target
+                ) / len(blocks)
     return result

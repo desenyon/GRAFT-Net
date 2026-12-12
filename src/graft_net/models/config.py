@@ -32,6 +32,11 @@ class GraftNetConfig:
     expert_hidden_dim: int = 512
     use_gradient_routing: bool = True
 
+    # None gives the reference all-expert training target.
+    utility_probes: int | None = None
+    gated_attention: bool = False
+    topology_scorer: str = "mlp"
+
     # Loss weights
     lambda_future: float = 0.1
     lambda_grad: float = 0.05
@@ -80,6 +85,15 @@ class GraftNetConfig:
             raise ValueError("embed_dim must be divisible by num_heads")
         if self.experts_topk > self.num_experts:
             raise ValueError("experts_topk must not exceed num_experts")
+        if self.topology_scorer not in {"mlp", "bilinear"}:
+            raise ValueError("topology_scorer must be mlp or bilinear")
+        if self.utility_probes is not None and not (
+            isinstance(self.utility_probes, int)
+            and 0 <= self.utility_probes <= self.num_experts - self.experts_topk
+        ):
+            raise ValueError("utility_probes must be between 0 and num_experts - experts_topk")
+        if self.utility_probes == 0 and self.experts_topk == 1 and self.lambda_grad > 0:
+            raise ValueError("Top-1 utility supervision requires at least one probe")
         if not 0 <= self.dropout < 1:
             raise ValueError("dropout must be in [0, 1)")
         if self.node_input_dim is not None and self.node_input_dim <= 0:

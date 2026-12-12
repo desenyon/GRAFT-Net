@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch import Tensor
@@ -23,7 +22,7 @@ from graft_net.models.config import GraftNetConfig
 class PredictiveAttentionOutput:
     attended: Tensor  # (B, N, D) output after attention
     future_state: Tensor  # (B, N, D) predicted future representation
-    attention_weights: Tensor  # (B, H, N, N) attention probabilities
+    attention_weights: Tensor | None  # (B, H, N, N) attention probabilities
 
 
 class PredictiveAttention(nn.Module):
@@ -58,11 +57,14 @@ class PredictiveAttention(nn.Module):
         self.v_proj = nn.Linear(d, d, bias=False)
         self.out_proj = nn.Linear(d, d)
         self.dropout = nn.Dropout(cfg.dropout)
+        self.head_gate = nn.Linear(d, h) if cfg.gated_attention else None
 
     def forward(
         self,
         x: Tensor,
         attention_mask: Tensor | None = None,
+        *,
+        need_weights: bool = True,
     ) -> PredictiveAttentionOutput:
         b, n, d = x.shape
         h = self.cfg.num_heads
@@ -79,18 +81,21 @@ class PredictiveAttention(nn.Module):
         k = self.k_proj(x).view(b, n, h, dh).transpose(1, 2)
         v = self.v_proj(x).view(b, n, h, dh).transpose(1, 2)
 
-        scale = dh**-0.5
-        scores = torch.matmul(q, k.transpose(-2, -1)) * scale  # (B, H, N, N)
-
-        if attention_mask is not None:
-            # attention_mask: (B, N) True = keep
-            mask_4d = attention_mask[:, None, None, :].expand_as(scores)
-            scores = scores.masked_fill(~mask_4d, float("-inf"))
-
-        weights = F.softmax(scores, dim=-1)
-        weights = self.dropout(weights)
-
-        attended = torch.matmul(weights, v)  # (B, H, N, dh)
+        mask = None if attention_mask is None else attention_mask[:, None, None, :]
+        weights = None
+        if need_weights:
+            scores = (q @ k.transpose(-2, -1)) * dh**-0.5
+            if mask is not None:
+                scores = scores.masked_fill(~mask, float("-inf"))
+            weights = self.dropout(F.softmax(scores, dim=-1))
+            attended = weights @ v
+        else:
+            attended = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=mask, dropout_p=self.dropout.p if self.training else 0.0
+            )
+        if self.head_gate is not None:
+            gate = self.head_gate(x).sigmoid().transpose(1, 2).unsqueeze(-1)
+            attended = attended * gate
         attended = attended.transpose(1, 2).contiguous().view(b, n, d)
         attended = self.out_proj(attended)
 

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import torch.nn as nn
+import torch.nn.functional as F
 from torch import Tensor
-
-from graft_net.utils.tensor import pairwise_features
 
 
 class MLPEdgeScorer(nn.Module):
@@ -26,6 +25,22 @@ class MLPEdgeScorer(nn.Module):
         Returns:
             scores: (B, N, N) unnormalised edge logits
         """
-        pairs = pairwise_features(x)  # (B, N, N, 2D)
-        scores = self.net(pairs).squeeze(-1)  # (B, N, N)
-        return scores
+        # W[x_i, x_j] = W_i x_i + W_j x_j. Preserve the old checkpoint layout.
+        first = self.net[0]
+        assert isinstance(first, nn.Linear)
+        left, right = first.weight.chunk(2, dim=1)
+        pair = F.linear(x, left, first.bias).unsqueeze(2) + F.linear(x, right).unsqueeze(1)
+        return self.net[2](self.net[1](pair)).squeeze(-1)
+
+
+class BilinearEdgeScorer(nn.Module):
+    """Directed low-rank scores without a (batch, tokens, tokens, width) activation."""
+
+    def __init__(self, embed_dim: int, hidden_dim: int) -> None:
+        super().__init__()
+        self.receiver = nn.Linear(embed_dim, hidden_dim, bias=False)
+        self.sender = nn.Linear(embed_dim, hidden_dim, bias=False)
+        self.scale = hidden_dim**-0.5
+
+    def forward(self, x: Tensor) -> Tensor:
+        return (self.receiver(x) @ self.sender(x).transpose(-1, -2)) * self.scale

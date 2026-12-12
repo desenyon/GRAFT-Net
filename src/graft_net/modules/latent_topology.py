@@ -14,7 +14,7 @@ import torch.nn as nn
 from torch import Tensor
 
 from graft_net.models.config import GraftNetConfig
-from graft_net.topology.edge_scorer import MLPEdgeScorer
+from graft_net.topology.edge_scorer import BilinearEdgeScorer, MLPEdgeScorer
 from graft_net.topology.message_passing import GraphMessagePassing
 from graft_net.topology.sparsify import topk_adjacency
 from graft_net.utils.tensor import masked_softmax
@@ -37,7 +37,8 @@ class LatentTopologyModule(nn.Module):
         self.cfg = cfg
         d = cfg.embed_dim
 
-        self.edge_scorer = MLPEdgeScorer(d, cfg.topology_edge_hidden)
+        scorer = BilinearEdgeScorer if cfg.topology_scorer == "bilinear" else MLPEdgeScorer
+        self.edge_scorer = scorer(d, cfg.topology_edge_hidden)
         self.message_passing = GraphMessagePassing(d)
         # Gating: learned scalar gate per token
         self.gate = nn.Sequential(nn.Linear(d * 2, d), nn.Sigmoid())
@@ -72,8 +73,10 @@ class LatentTopologyModule(nn.Module):
 
         # Diagnostics
         eps = 1e-8
-        entropy = -(soft_adj.float() * (soft_adj.float() + eps).log()).sum(-1).mean()  # entropy
-        mean_deg = hard_adj.float().sum(-1).mean()
+        entropy = -(soft_adj.float() * (soft_adj.float() + eps).log()).sum(-1)
+        degree = hard_adj.float().sum(-1)
+        if attention_mask is not None:
+            entropy, degree = entropy[attention_mask], degree[attention_mask]
 
         # Hard uniform top-k forward, soft surrogate backward. This keeps a task
         # gradient to the scorer even at k=1; it is a biased straight-through estimator.
@@ -93,6 +96,6 @@ class LatentTopologyModule(nn.Module):
             graph_state=graph_state,
             soft_adjacency=soft_adj,
             hard_adjacency=hard_adj,
-            graph_entropy=entropy,
-            mean_degree=mean_deg,
+            graph_entropy=entropy.mean(),
+            mean_degree=degree.mean(),
         )
