@@ -5,7 +5,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
-## [Unreleased]
+## 0.2.0 — 2026-12-12
+
+- Add sparse expert dispatch, sampled utility supervision, measured top-k balance,
+  gated scaled dot-product attention and bilinear edge scores.
+- Support verified ETTh1 and ETTh2 data, channel tokens, ridge forecasts,
+  learned residuals and CSV inference in original units.
+- Publish a three-seed comparison with lead-wise and per-channel errors.
+- Add associative recall and edge-dependent classification controls.
+- Save validation-selected checkpoints and MPS random state.
 
 - Route train/evaluate/ablation/benchmark commands through actual configured tasks
   and registered backbones; persist resolved configuration and run evidence.

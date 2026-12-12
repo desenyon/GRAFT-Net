@@ -1,6 +1,6 @@
 # Reproducibility and experiment evidence
 
-The supported reproducibility claim is that the code and small synthetic pipelines can be executed and tested. No expected performance table is supplied. The previous illustrative loss table and the historical `RESEARCH.md` do not validate the corrected mechanisms or baseline comparisons.
+The default test suite runs offline. The [forecasting study](../RESEARCH.md) records the separate real-data protocol and links to the per-seed evidence. The [historical report](historical-report.md) predates the experiment repairs.
 
 ## Environment
 
@@ -62,7 +62,7 @@ python scripts/run_benchmarks.py compute=smoke benchmark.num_epochs=1 \
   output_dir=outputs/repro-benchmarks
 ```
 
-Sweep results include configuration and per-run evidence. Increase budgets and repeat with explicit seeds only after smoke checks. Parameter/FLOP matching, real datasets, confidence intervals and external held-out test evaluation are not implemented automatically. The `no_gradient_routing` control changes the expert architecture to a dense FFN; `lambda_grad=0` is the narrower supervision-only control.
+Sweep results include configuration and per-run evidence. Increase budgets and repeat with explicit seeds only after smoke checks. For the chronological held-out comparison, run `scripts/run_forecast_study.py` after `scripts/fetch_ett.py`. The study reports seed dispersion without budget matching or confidence intervals. The `no_gradient_routing` control changes the expert architecture to a dense FFN; `lambda_grad=0` is the narrower supervision-only control.
 
 Plot recorded history with:
 

@@ -1,4 +1,25 @@
-# Upgrade validation record
+# GRAFT-Net 0.2.0 validation
+
+The starting commit was `1d7f92a` with 94 passing tests. Local validation used macOS arm64, Python 3.11.17, PyTorch 2.10.0 and the pinned direct dependencies in `requirements.txt`.
+
+| Check | Observed outcome |
+| --- | --- |
+| Offline pytest suite | 122 passed, 91.62% source coverage |
+| Ruff lint and format | Passed, 109 files checked for formatting |
+| mypy | Passed, 58 source files |
+| Dependency consistency | `uv pip check` passed |
+| Package builds | Wheel and source distribution built. The recall training CLI from the extracted distribution completed one epoch using the installed wheel. |
+| Apple Silicon | Efficient preset trained one MPS smoke epoch, saved and resumed to step 6 |
+| Reproducibility | Bitwise CPU resume checked with full and sampled supervision. Earlier format-v2 config reconstruction tested. |
+| Real data | Fetched both pinned ETT files and verified SHA-256. Ran 18 neural fits and four deterministic references on each dataset. |
+| Forecasting | Both ridge variants and the neural CLI wrote 96 future hours. Reconstructed ETTh1 seed 42 GRAFT + ridge test MSE was 0.37350022. |
+| Structural controls | With the README settings, recall and edge match reached 100% synthetic validation accuracy. Removing topology on edge match yielded 52.7%. |
+
+The [study](../RESEARCH.md) identifies its exact training revision. Its [machine-readable evidence](results/ett-study.json) is covered by an offline test that checks the seed matrix, aggregates, channel errors, lead-wise errors and dataset hashes. Tests also count expert evaluations, compare sparse and dense outputs and gradients, and verify adjacency sensitivity and relabeling invariance.
+
+CUDA AMP, distributed execution, exact MPS continuation, and end-to-end acceleration were not established. The previous validation record below concerns the earlier experiment runner.
+
+## Earlier experiment runner validation
 
 This records functional checks for the experiment/gradient upgrade, not model-quality results.
 

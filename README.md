@@ -1,10 +1,8 @@
 # GRAFT-Net
 
-**Gradient-Routed Predictive Attention Network with Latent Topology Learning**
+GRAFT-Net is a PyTorch research project for testing whether learned graphs and gradient-supervised expert routing improve predictions. It includes real hourly forecasting, controlled retrieval and graph tasks, three Transformer baselines and a closed-form ridge forecaster.
 
-GRAFT-Net is an experimental PyTorch implementation of predictive queries, learned token relationships, and utility-supervised mixture-of-experts routing. It includes three synthetic tasks, three separate baseline architectures, Hydra experiment configuration, resumable checkpoints, and offline regression tests.
-
-**Status:** the training and comparison pipelines are executable research infrastructure. This repository does not establish that GRAFT-Net outperforms a Transformer, improves generalization, or saves compute. Synthetic smoke runs verify functionality; they are not research results. The earlier [research report](RESEARCH.md) predates corrections to experiment wiring and learning signals and is retained as an unvalidated historical record.
+**What worked?** In a [36-run study on ETTh1 and ETTh2](RESEARCH.md), learning corrections to ridge reduced GRAFT-Net's mean test MSE by 6.3% and 11.2% compared with direct forecasting. Standalone ridge gave the lowest MSE on both datasets. The [full results](docs/results/ett-study.json) include every seed, channel and forecast hour.
 
 ## Quickstart
 
@@ -28,18 +26,61 @@ python scripts/evaluate.py \
 
 For direct dependency pins, install `requirements.txt` before the editable project. The file is a set of direct pins, not a transitive lockfile. See [reproducibility](docs/reproducibility.md) for validation commands and limitations.
 
+## Forecast 96 hours from 14 days of history
+
+Run these commands from the checkout. The only download is an explicit fetch of the two [hourly ETT files](https://github.com/zhouhaoyi/ETDataset). Each file is verified by SHA-256. A mismatched existing file triggers an error.
+
+```bash
+python scripts/fetch_ett.py
+
+# Fit two ridge variants on the ETTh1 training period and choose by validation MSE.
+python scripts/forecast.py --ridge ETTh1 artifacts/data/ETTh1.csv outputs/ridge.csv
+
+# Learn a correction to centered ridge using seven channel tokens.
+python scripts/train.py model=efficient compute=forecast task=ett \
+  task.context_len=336 model.ridge_skip=true output_dir=outputs/ett
+python scripts/evaluate.py checkpoint=outputs/ett/best.pt evaluation_split=test \
+  output_dir=outputs/ett-test
+python scripts/forecast.py --checkpoint outputs/ett/best.pt \
+  artifacts/data/ETTh1.csv outputs/neural.csv
+
+# Reproduce the two-dataset comparison and draw lead-wise error curves.
+python scripts/run_forecast_study.py output_dir=outputs/ett-study
+python scripts/plot_forecast_study.py outputs/ett-study/study.json outputs/lead-errors.png
+```
+
+For ETTh2, use `--ridge ETTh2` or train with `task.dataset=ETTh2` and supply the corresponding file. The CSV forecaster reads the last consecutive hourly window, checks for finite observations, and writes future timestamps and predictions in original units to a **new** file. Expected columns are `date,HUFL,HULL,MUFL,MULL,LUFL,LULL,OT`. The example extrapolates beyond the input file. Use the evaluation command to score known outcomes.
+
+The trainer uses training-only channel statistics, stored in new checkpoints so neural prediction can run without the original training CSV. Evaluation and resume verify the original data. On ETT, `task.variate_tokens=true` projects each standardized channel history into one token and forecasts all channels in parallel. The context length can exceed `model.max_seq_len` because the token count is seven. The stand-alone task defaults to 96 hours of context. The study sets 336.
+
+## Test what the model learns
+
+```bash
+python scripts/train.py task=recall model=efficient compute=forecast model.num_layers=2 \
+  task.num_train_samples=2048 task.num_val_samples=512 training.num_epochs=12 \
+  output_dir=outputs/recall
+python scripts/train.py task=edge_match model=efficient compute=forecast model.num_layers=2 \
+  task.num_train_samples=2048 task.num_val_samples=512 training.num_epochs=12 \
+  output_dir=outputs/edge-match
+```
+
+- **Recall** binds eight distinct keys to four equally frequent values. The last token queries one key. A classifier reads that token with no positional embeddings. Shuffling the pairs preserves the answer.
+- **Edge match** gives every graph equal counts of two node colors and degree one at every node. The class depends on whether partners have matching or opposite colors. GRAFT uses learned soft weights over observed neighbors and self. This setting disables absolute positions and hard top-k selection on the graph. The Graph Transformer also sees edges. Both other baselines see only features. Add `model.use_latent_topology=false` to test GRAFT without edge information.
+
+With seed 42, the two commands reached 100% validation accuracy after 12 epochs. The edge control without topology reached 52.7%. These generated tasks check specific capabilities under a fixed distribution. They are deliberately small and may contain equivalent examples across splits.
+
 ## What is implemented
 
 | Area | Behavior |
 | --- | --- |
 | Tasks | Sequence classification, multivariate forecasting, graph classification |
-| Data | Deterministic, generated-in-memory synthetic datasets only |
+| Data | Three synthetic smoke datasets, recall, edge match and two hourly ETT series |
 | GRAFT-Net | Predictive attention, learned top-k relationships with a gradient surrogate, gated graph messages, top-k expert mixture |
 | Baselines | Standard Transformer, standard MoE Transformer, explicit-adjacency Graph Transformer |
 | Training | AdamW, optional linear warmup, gradient clipping, optional CUDA AMP, explicit device selection |
 | Evaluation | Sample-weighted task loss, classification accuracy, forecasting MSE and MAE |
 | Artifacts | Resolved config, model config, history, run metadata, resumable checkpoint |
-| Sweeps | Five actual ablations; four actual backbones across three tasks |
+| Sweeps | Five ablations, four backbones and a separate multi-seed ETT study |
 | Tracking | Local JSON by default; MLflow opt-in |
 
 ## Architecture and tensor flow
@@ -47,9 +88,9 @@ For direct dependency pins, install `requirements.txt` before the editable proje
 ```mermaid
 flowchart TD
     Input[Embedded sequence / time-series features / node features] --> Project[Task input projection where needed]
-    Project --> Position[Learned positional embedding]
+    Project --> Position[Optional positional embedding]
     Position --> Attention[Pre-norm predictive attention + residual]
-    Attention --> Topology[Pre-norm edge scorer + top-k message aggregation]
+    Attention --> Topology[Pre-norm edge scoring and aggregation]
     Topology --> Fusion[Gated graph residual]
     Fusion --> Experts[Pre-norm utility router + expert mixture + residual]
     Experts --> Next[Repeat for each GRAFT block]
@@ -60,10 +101,12 @@ flowchart TD
 
 The sequence input is **pre-embedded floating-point features**, not integer token IDs. No tokenizer, vocabulary embedding, pretrained weights, or text dataset adapter is included.
 
+Use `model=efficient` to enable per-head sigmoid gates, a low-rank directed graph scorer and one sampled utility probe. The default `model=graft_net` preserves the original architecture for comparison. Both call PyTorch scaled dot-product attention inside the block. For diagnostic attention matrices, call `PredictiveAttention` directly with `need_weights=True`.
+
 For hidden width `D`, a block operates on `(B, N, D)`:
 
 1. **Predictive attention.** An MLP predicts a latent representation from the normalized input. Queries come from that prediction; keys and values come from the current representation. Attention is bidirectional over the observed input. Disabling this mechanism uses current-state queries and removes the future auxiliary loss.
-2. **Latent topology.** A pairwise MLP scores all token pairs. A boolean top-k mask determines which messages each token receives. Each selected neighbor has equal forward weight. Self-edges are allowed. `adjacency[b, i, j]` means token `i` receives from token `j`.
+2. **Latent topology.** A pairwise MLP or two directed linear projections with a scaled dot product score all token pairs. In the latent graph path, a boolean top-k mask determines which messages each token receives. Each selected neighbor has equal forward weight. Self-edges are allowed. `adjacency[b, i, j]` means token `i` receives from token `j`.
 3. **Topology gradients.** A boolean selection alone cannot train the scorer from task loss. The implementation uses `A = H + (S - stop_gradient(S))`, where `H` is row-normalized hard top-k adjacency and `S` is masked softmax adjacency. Forward aggregation uses `H`; backward uses a **biased straight-through surrogate** through `S`. This also supplies a scorer gradient at `topology_topk=1`. It is not the exact derivative of discrete selection.
 4. **Graph fusion.** A gate inside the topology module scales the graph state. A second fusion gate adds a graph residual to the attention stream. The attention residual is added once.
 5. **Experts.** A utility MLP emits per-token expert scores. Top-k scores are softmax-normalized and used to mix expert outputs. Each expert is a two-layer GELU FFN. Disabling gradient routing uses a separate dense FFN, preserving the original ablation meaning.
@@ -81,7 +124,7 @@ Utilities are centered and RMS-normalized across experts, with an epsilon floor.
 
 Targets depend on labels and candidate outputs; they are not copied router predictions. `autograd.grad(..., retain_graph=True, create_graph=False)` obtains the task signal, followed by the usual backward pass on total loss. Targets do not create second-order gradients. Every GRAFT block receives auxiliary supervision. In evaluation, `no_grad`, or `inference_mode`, utility supervision is skipped; predictions require no backward pass. Setting `model.lambda_grad=0` also skips target construction.
 
-This is a first-order local approximation, not measured improvement after optimizing each expert. All expert candidates are evaluated in the reference implementation. Top-k mixing therefore **does not imply sparse-compute acceleration**, and there are no expert capacity limits or token-dropping rules. At `experts_topk=1`, the selected mixing weight is constant; the utility and balance objectives are particularly important for learning router scores.
+This is a first-order local approximation, not measured improvement after optimizing each expert. Utility-supervised training with `model.utility_probes=null` evaluates every expert. A finite probe count samples additional unselected experts uniformly without replacement. The KL objective then compares logits only within this candidate set, changing the training objective. `candidate_indices` maps the smaller target tensor to expert IDs. Only the selected experts contribute to predictions. With `model=efficient`, each valid token uses three expert evaluations during supervised training and two at inference. The Python dispatch loop has overhead, so measure actual throughput on the target device. At `experts_topk=1`, the selected mixing weight is constant; the utility and balance objectives are particularly important for learning router scores.
 
 ### Auxiliary losses
 
@@ -99,7 +142,7 @@ L = L_task
 | Future | MSE between the predicted latent and detached output of the same block; a representation-prediction proxy, not supervision from future timesteps |
 | Utility | Per-token KL to detached, standardized first-order utility logits |
 | Topology | Positive row entropy of soft adjacency; minimizing it encourages concentration, while hard top-k fixes degree |
-| Balance | Switch-style proxy using top-1 assignment frequency and mean routing probabilities; not the measured top-k dispatch load |
+| Balance | Switch-style penalty using observed top-k dispatch fractions across valid tokens and mean routing probabilities |
 
 Active auxiliary losses are averaged across layers. Disabled mechanisms and non-GRAFT baselines return zero for their auxiliary objectives. The entropy objective can encourage collapsed relationships; it does not guarantee useful graphs. L1 on a row-stochastic adjacency is constant and is no longer presented as a learnable sparsity penalty.
 
@@ -110,10 +153,10 @@ Boolean sequence masks use `True` for real tokens. GRAFT attention, topology and
 | Task | Batch keys | Output | Input adaptation |
 | --- | --- | --- | --- |
 | `sequence_classification` | `inputs: (B,N,D)`, `labels: (B,)`; optional `attention_mask: (B,N)` | `logits: (B,C)` | Already embedded features; mean pool |
-| `time_series_forecasting` | `inputs: (B,T,F)`, `targets: (B,H,F)` | `predictions: (B,H,F)` | Linear `F → D`; forecast from last observed token |
+| `time_series_forecasting` | `inputs: (B,T,F)`, `targets: (B,H,F)` | `predictions: (B,H,F)` | Last timestep by default, one token per channel for ETT |
 | `graph_prediction` | `node_features: (B,N,F_node)`, `labels: (B,)`; optional `adjacency: (B,N,N)` | `logits: (B,C)` | Linear `F_node → D`; mean pool |
 
-All task wrappers return `task_loss` and scalar auxiliary loss entries. GRAFT additionally exposes last-block diagnostic tensors for compatibility. Supervised wrappers require labels/targets; the backbone APIs accept hidden features without them.
+All task wrappers return `task_loss` and scalar auxiliary loss entries. GRAFT additionally exposes last-block diagnostic tensors for compatibility. The forecasting wrapper accepts inputs alone for inference. Classifiers require labels. Backbone APIs accept hidden features alone unless observed graph mode is enabled.
 
 ```bash
 python scripts/train.py compute=smoke task=time_series_forecasting \
@@ -128,7 +171,7 @@ python scripts/train.py compute=smoke model.model_name=transformer \
 
 Backbone names are `graft_net`, `transformer`, `moe_transformer`, and `graph_transformer`. `standard_transformer` remains an alias for `transformer`. All accept the same hidden width, number of heads/layers, dropout and maximum length. Baseline FFN/expert width uses `model.expert_hidden_dim`.
 
-The Graph Transformer consumes supplied adjacency on the graph task. On sequence/forecast tasks, no adjacency is supplied, so its message path is inactive. GRAFT learns its own graph and does not consume dataset adjacency. Positional embeddings are used for graph nodes too: this implementation does **not** guarantee permutation invariance. Synthetic graph labels depend on node-feature statistics rather than graph edges, so this dataset is a pipeline check, not evidence of structural reasoning.
+The Graph Transformer consumes supplied adjacency on the graph task. On sequence/forecast tasks, no adjacency is supplied, so its message path is inactive. The original `task=graph_prediction` smoke preset uses class-correlated features and absolute positions. GRAFT learns a latent graph there. Use `task=edge_match` for an edge-dependent test with observed adjacency.
 
 ## Configuration
 
@@ -140,6 +183,7 @@ Compute profiles supply model defaults through interpolation. Explicit `model.*`
 | --- | --- | --- | --- | --- | --- |
 | `smoke` | 32 / 2 / 4 | 8 | 24 / 8 | 8 / 1 | CPU / 1 |
 | `local` (default) | 64 / 2 / 4 | 32 | 256 / 64 | 8 / 5 | CPU / 1 |
+| `forecast` | 32 / 1 / 4 | 96 | 1024 / 256 for synthetic tasks | 128 / 5 | CPU / 1 |
 | `scale` | 256 / 6 / 8 | 96 | 1000 / 64 | 64 / 50 | CPU / 1 |
 
 The scale profile requests more work; it does not automatically enable an accelerator or establish a publication budget. Use smoke first. All profiles default to zero DataLoader workers and AMP off.
@@ -168,7 +212,7 @@ The scale profile requests more work; it does not automatically enable an accele
 | `task.num_classes` | 10 for sequences, 2 for graphs |
 | `task.input_features`, `horizon` | Forecast features (7) and future horizon (24) |
 | `task.embed_dim_nodes`, `edge_prob` | Graph feature width (model width by default), edge generation probability (0.3) |
-| `task.dataset` | Only `synthetic` is implemented; other values fail explicitly |
+| `task.dataset` | Use the task presets for `synthetic`, `recall`, `edge_match`, `ETTh1` or `ETTh2` |
 | `training.num_epochs` | Number of additional epochs, defaults to profile maximum |
 | `ablation.num_epochs`, `benchmark.num_epochs` | Sweep epoch budgets, default to training budget |
 | `benchmark.models`, `benchmark.tasks` | Lists of registered names; defaults cover the full 4-by-3 matrix |
@@ -210,7 +254,7 @@ python scripts/train.py compute=smoke +baseline=moe_transformer \
 
 Each variant is configured **before** constructing the model and optimizer. The matrix includes `full_model`, `no_predictive_attention`, `no_latent_topology`, `no_gradient_routing`, and `no_topology_no_routing`. The last two routing controls use a dense FFN; they do not isolate routing supervision alone. Use `model.lambda_grad=0` for that narrower control.
 
-Each comparison run resets model RNG, uses the same generated population and deterministic split, and gives the shuffled training loader its own generator. Model construction therefore cannot change sample order. Task overrides apply to the selected `task` group; other tasks in a benchmark use their task presets and shared compute defaults. Set `task=<name>` when customizing that task's settings.
+Each comparison run resets model RNG, uses the same data and deterministic split, and gives the shuffled training loader its own generator. Model construction therefore cannot change sample order. Task overrides apply to the selected `task` group; other tasks in a benchmark use their task presets and shared compute defaults. Set `task=<name>` when customizing that task's settings.
 
 The sweeps write a `results.json`, per-run artifacts, and, for benchmarks, a `results.md` table. Parameter counts include registered but inactive GRAFT ablation modules. Comparisons are single-seed and **not parameter- or FLOP-matched**. Loss values across different tasks are not directly comparable. Repeat with explicit seeds and independent output directories before drawing conclusions.
 
@@ -224,6 +268,7 @@ outputs/<run>/
   model_config.json       # authoritative model/task dimensions and flags
   history.json            # per-epoch metrics
   metrics.json            # final metrics, architecture, parameter count, environment
+  best.pt                 # lowest validation task loss when training.save_best=true
   checkpoint_step<N>.pt   # format-v2 model + optimizer + scheduler + RNG state
 ```
 
@@ -321,9 +366,9 @@ Regression coverage includes scorer task gradients at top-k 1 and 2, detached la
 
 ## Scope and limitations
 
-This is a dense, single-process reference implementation. Pairwise edge features cost `O(B*N^2*D)` memory, attention is quadratic in input length, and evaluating every expert plus a task-gradient query adds training cost. There is no sparse graph kernel, expert capacity system, distributed trainer, causal language model, automatic budget matching, real-data benchmark suite, or validated performance claim.
+Training is single-process. Attention and topology still have quadratic work in token count. The factorized MLP avoids concatenating token pairs but retains a pairwise hidden tensor. The bilinear scorer uses two projections and a dense score matrix. Sparse expert dispatch has no capacity limits or fused kernels. Utility supervision adds a task-gradient query. The full study compares equal epoch budgets, with different model sizes and costs.
 
-The synthetic forecasting dataset is a fixed sinusoidal signal plus noise. Sequence and graph classes use generated feature offsets shared between disjoint train/validation splits. Validation is a held-out synthetic split, not an external test set. CUDA AMP and MPS can be selected but are not covered by the CPU CI job. Do not interpret the name “scale” or passing smoke tests as evidence of large-scale readiness.
+The original synthetic smoke tasks use noisy sinusoids or class-dependent feature offsets. Only the ETT presets provide a separate chronological test split. CUDA AMP and MPS can be selected but are not covered by the CPU CI job. Do not interpret the name “scale” or passing smoke tests as evidence of large-scale readiness.
 
 ## Repository map
 
@@ -336,7 +381,7 @@ src/graft_net/
   routing/              # expert top-k selection
   losses/               # task-combination and auxiliary objectives
   tasks/                # task wrappers and layer-wise utility supervision
-  data/                 # synthetic datasets
+  data/                 # verified ETT splits and generated datasets
   train/                # trainer and checkpoint helpers
   eval/                 # sample-weighted evaluation
   viz/                  # plotting functions
