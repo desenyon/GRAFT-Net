@@ -1,3 +1,5 @@
+> **Follow-up** · [Five forecast horizons and two real classification datasets](docs/field-study.md). The fixed-model study below remains the reference for the original 96-hour comparison.
+
 # Does a routed graph model improve multivariate forecasts?
 
 **The strongest forecast in this study came from ridge regression.** Learning a correction on top of ridge reduced GRAFT-Net's mean test error by 6.3% on ETTh1 and 11.2% on ETTh2 compared with predicting directly. The corrected model still trailed standalone ridge. On these two series, start with the linear model.

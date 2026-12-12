@@ -1,8 +1,12 @@
 # GRAFT-Net
 
-GRAFT-Net is a PyTorch research project for testing whether learned graphs and gradient-supervised expert routing improve predictions. It includes real hourly forecasting, controlled retrieval and graph tasks, three Transformer baselines and a closed-form ridge forecaster.
+GRAFT-Net is a PyTorch research project for forecasting, sensor classification and graph learning. It tests whether a model can learn which experts to use from the task gradient, and which inputs should exchange messages.
 
-**What worked?** In a [36-run study on ETTh1 and ETTh2](RESEARCH.md), learning corrections to ridge reduced GRAFT-Net's mean test MSE by 6.3% and 11.2% compared with direct forecasting. Standalone ridge gave the lowest MSE on both datasets. The [full results](docs/results/ett-study.json) include every seed, channel and forecast hour.
+**For forecasting, start with the adaptive linear model.** It beat validation-selected ridge in 15 of 20 comparisons across two hourly datasets, five horizons and two time periods. Adding GRAFT to the mixture gave almost the same average error. Only five paired 95% bootstrap intervals lay entirely below zero. The [study and limitations](docs/field-study.md) include the reversal on the later ETTh1 period.
+
+**For classification, the three-seed GRAFT averages were 96.9% on FordA and 60% on grouped IMDB-BINARY.** The Transformer controls scored 96.7% and 59%. The small differences and seed variation leave the ranking uncertain. See the [per-run results](docs/results/classification.json) and [component tests](docs/results/ablations.json).
+
+![Paired MSE differences and measured interval coverage by forecast horizon](docs/results/adaptive.png)
 
 ## Quickstart
 
@@ -25,6 +29,54 @@ python scripts/evaluate.py \
 ```
 
 For direct dependency pins, install `requirements.txt` before the editable project. The file is a set of direct pins, not a transitive lockfile. See [reproducibility](docs/reproducibility.md) for validation commands and limitations.
+
+## Forecast your own series
+
+Use a UTF-8 CSV with a `date` column of regular, increasing ISO timestamps followed by one or more named numeric columns. All observations must be finite. These examples use hourly data and create new files. The first command fetches verified example inputs.
+
+```bash
+python scripts/fetch_ett.py
+python scripts/adaptive_forecast.py artifacts/data/ETTh1.csv outputs/bands.csv
+
+# Optional neural expert. Select the checkpoint on validation data.
+python scripts/train.py task=csv task.path=artifacts/data/ETTh1.csv \
+  task.train_end=8640 task.val_end=11520 model=efficient model.ridge_skip=true \
+  compute=forecast training.num_epochs=1 output_dir=outputs/series
+python scripts/adaptive_forecast.py artifacts/data/ETTh1.csv outputs/series/bands.csv \
+  --checkpoint outputs/series/best.pt
+python scripts/forecast.py --checkpoint outputs/series/best.pt \
+  artifacts/data/ETTh1.csv outputs/series/neural.csv
+```
+
+The adaptive CLI prints channel weights and writes timestamps, point forecasts and marginal lower/upper bounds in the original units. It defaults to a 336-step context, 96-step horizon, 24-step season and nominal 90% coverage. Use `--context`, `--horizon`, `--period` and `--coverage` for other settings. Context must contain whole seasons. The linear model fits the first 70% unless you supply `--train-end`. Leave enough subsequent rows for at least one full horizon and residual calibration.
+
+The CSV trainer defaults to chronological 70/15/15 splits. A checkpoint fixes the training boundary, context and horizon. Adaptive prediction verifies history through the validation boundary, then uses later observations for calibration. Appended rows are allowed. Resume and evaluation require the original CSV digest. The bands can under-cover during change. See [observed coverage](docs/field-study.md).
+
+## Train on sensor records and social graphs
+
+```bash
+python scripts/fetch_classification.py
+python scripts/train.py compute=classify task=forda model=efficient output_dir=outputs/sensor
+python scripts/evaluate.py checkpoint=outputs/sensor/best.pt evaluation_split=test \
+  output_dir=outputs/sensor/test
+python scripts/generate_figures.py --checkpoint outputs/sensor/best.pt \
+  --output-dir outputs/sensor/diagnostics
+python scripts/train.py compute=classify task=imdb_binary model=efficient output_dir=outputs/graphs
+```
+
+The fetcher pins all three source files by SHA-256. FordA uses short-window spectra. IMDB-BINARY batches use node masks and keep identical degree sequences in one split. See [protocols, ablations and reproduction commands](docs/field-study.md).
+
+## Train on two workers
+
+```bash
+# On macOS use lo0. Linux uses lo.
+GLOO_SOCKET_IFNAME=lo0 torchrun --master-addr=127.0.0.1 --master-port=29386 \
+  --nproc-per-node=2 scripts/train_distributed.py compute=scale compute.batch_size=4 \
+  task=sequence_classification model=efficient model.activation_checkpointing=true \
+  training.num_epochs=1 training.accumulation_steps=4 output_dir=outputs/scale96
+```
+
+The command uses two CPU workers, four examples per worker and four microbatches per optimizer step. Set `compute.device=cuda` for one NCCL process per GPU. Rank zero writes checkpoints. Distributed sampling pads uneven shards and each worker evaluates the full validation set. Use the same worker count for replay. See [execution details](docs/reproducibility.md).
 
 ## Forecast 96 hours from 14 days of history
 
@@ -74,13 +126,13 @@ With seed 42, the two commands reached 100% validation accuracy after 12 epochs.
 | Area | Behavior |
 | --- | --- |
 | Tasks | Sequence classification, multivariate forecasting, graph classification |
-| Data | Three synthetic smoke datasets, recall, edge match and two hourly ETT series |
+| Data | FordA, IMDB-BINARY, ETTh1, ETTh2, regular CSV series, recall, edge match and three synthetic tasks |
 | GRAFT-Net | Predictive attention, learned top-k relationships with a gradient surrogate, gated graph messages, top-k expert mixture |
 | Baselines | Standard Transformer, standard MoE Transformer, explicit-adjacency Graph Transformer |
-| Training | AdamW, optional linear warmup, gradient clipping, optional CUDA AMP, explicit device selection |
-| Evaluation | Sample-weighted task loss, classification accuracy, forecasting MSE and MAE |
+| Training | AdamW, warmup, clipping, CUDA AMP, gradient accumulation, early stopping, checkpointed blocks, distributed data parallelism |
+| Evaluation | Sample-weighted task loss, accuracy, balanced accuracy, macro F1, MSE, MAE, rolling interval scores and block bootstrap intervals |
 | Artifacts | Resolved config, model config, history, run metadata, resumable checkpoint |
-| Sweeps | Five ablations, four backbones and a separate multi-seed ETT study |
+| Sweeps | Four backbones, classification ablations, multi-seed ETT and adaptive forecasting studies |
 | Tracking | Local JSON by default; MLflow opt-in |
 
 ## Architecture and tensor flow
@@ -184,6 +236,7 @@ Compute profiles supply model defaults through interpolation. Explicit `model.*`
 | `smoke` | 32 / 2 / 4 | 8 | 24 / 8 | 8 / 1 | CPU / 1 |
 | `local` (default) | 64 / 2 / 4 | 32 | 256 / 64 | 8 / 5 | CPU / 1 |
 | `forecast` | 32 / 1 / 4 | 96 | 1024 / 256 for synthetic tasks | 128 / 5 | CPU / 1 |
+| `classify` | 32 / 1 / 4 | 17 sensor tokens or up to 136 nodes | Dataset split | 64 / 12 | CPU / 1 |
 | `scale` | 256 / 6 / 8 | 96 | 1000 / 64 | 64 / 50 | CPU / 1 |
 
 The scale profile requests more work; it does not automatically enable an accelerator or establish a publication budget. Use smoke first. All profiles default to zero DataLoader workers and AMP off.
@@ -212,7 +265,11 @@ The scale profile requests more work; it does not automatically enable an accele
 | `task.num_classes` | 10 for sequences, 2 for graphs |
 | `task.input_features`, `horizon` | Forecast features (7) and future horizon (24) |
 | `task.embed_dim_nodes`, `edge_prob` | Graph feature width (model width by default), edge generation probability (0.3) |
-| `task.dataset` | Use the task presets for `synthetic`, `recall`, `edge_match`, `ETTh1` or `ETTh2` |
+| `task.dataset` | Select with `task=forda`, `imdb_binary`, `csv`, `ett`, `recall`, `edge_match` or a synthetic preset |
+| `model.activation_checkpointing` | Recompute GRAFT blocks during backward, default false |
+| `model.inference_chunk_size` | Tile GRAFT attention and topology rows under gradient-free evaluation, default null |
+| `training.accumulation_steps` | Microbatches per optimizer update, default 1 |
+| `training.patience` | Stop after this many epochs without a strict validation loss improvement, default null |
 | `training.num_epochs` | Number of additional epochs, defaults to profile maximum |
 | `ablation.num_epochs`, `benchmark.num_epochs` | Sweep epoch budgets, default to training budget |
 | `benchmark.models`, `benchmark.tasks` | Lists of registered names; defaults cover the full 4-by-3 matrix |
@@ -284,7 +341,7 @@ python scripts/train.py compute=smoke \
 
 Resume trains **two additional epochs** using the saved architecture, data and optimizer settings. Fresh model/task overrides do not change the checkpoint's experiment; `output_dir`, device and the additional epoch count are taken from this invocation. Resume writes configuration, history and a new checkpoint. Evaluation likewise reconstructs the checkpoint configuration, rather than guessing a smoke model; it requires `checkpoint=...` and writes evaluation `metrics.json`.
 
-Exact epoch-boundary CPU resume is covered by a parameter-for-parameter regression test. Cross-device, cross-version, mid-epoch, multi-worker stochastic dataset and distributed resume are not guaranteed. Loading uses `weights_only=True`; only load artifacts you trust. Low-level `train/checkpointing.py` helpers remain model-weight utilities and do not provide full experiment reconstruction.
+Exact epoch-boundary CPU resume is covered by a parameter-for-parameter regression test. Cross-device, cross-version, mid-epoch, custom stochastic datasets and changed world sizes are not guaranteed. Loading uses `weights_only=True`; only load artifacts you trust. Low-level `train/checkpointing.py` helpers remain model-weight utilities and do not provide full experiment reconstruction.
 
 ## Python API
 
@@ -335,7 +392,7 @@ python scripts/generate_figures.py --history outputs/quickstart/history.json \
 python scripts/generate_figures.py --demo --output-dir outputs/demo-figures
 ```
 
-The figure CLI requires `--history` or `--demo`. It does not claim random routing/topology samples are learned diagnostics. The `graft_net.viz` Python functions can plot tensors you collect from real models.
+With `--checkpoint`, the figure CLI reconstructs validation data and scores all experts with dropout off. It plots the first sample’s routing probabilities and message graph, compares gradient utility on the first informative batch and records validation-wide routing statistics in `diagnostics.json`. Tied utility maxima are excluded from agreement. The graph arrows follow messages from sender to receiver.
 
 ## Validation
 
@@ -361,14 +418,14 @@ Regression coverage includes scorer task gradients at top-k 1 and 2, detached la
 - The topology regularizer now minimizes positive entropy; the former constant L1 plus negative entropy had different behavior. Retune loss weights for substantive experiments.
 - Checkpoint format v2 enables reconstruction and resume. Legacy model-only checkpoints can still be loaded into an explicitly matching trainer with `load_checkpoint`; automatic CLI reconstruction cannot recover missing old configuration.
 - MLflow is optional (`[tracking]`) and off by default. Model-forward training now computes a task-gradient query for utility supervision; use `.eval()` and `torch.no_grad()` for prediction without this work.
-- The legacy combined runner delegates to the corrected sweeps and does no work on import. Figures require an explicit real history or demo request.
+- The legacy combined runner delegates to the corrected sweeps and does no work on import. Figures require a checkpoint, history or explicit demo request.
 - Formatter cleanup makes the repository's existing lint/format gates usable; `torch.nn.functional as F` follows the usual PyTorch convention.
 
 ## Scope and limitations
 
-Training is single-process. Attention and topology still have quadratic work in token count. The factorized MLP avoids concatenating token pairs but retains a pairwise hidden tensor. The bilinear scorer uses two projections and a dense score matrix. Sparse expert dispatch has no capacity limits or fused kernels. Utility supervision adds a task-gradient query. The full study compares equal epoch budgets, with different model sizes and costs.
+Attention and topology still have quadratic work in token count. The factorized MLP avoids concatenating token pairs but retains a pairwise hidden tensor. The bilinear scorer uses two projections and a dense score matrix. Sparse expert dispatch has no capacity limits or fused kernels. Utility supervision adds a task-gradient query. The full study compares equal epoch budgets, with different model sizes and costs.
 
-The original synthetic smoke tasks use noisy sinusoids or class-dependent feature offsets. Only the ETT presets provide a separate chronological test split. CUDA AMP and MPS can be selected but are not covered by the CPU CI job. Do not interpret the name “scale” or passing smoke tests as evidence of large-scale readiness.
+The original synthetic smoke tasks use noisy sinusoids or class-dependent feature offsets. ETT and CSV use chronological test periods. FordA and IMDB-BINARY have held-out classification splits. CUDA AMP and MPS can be selected but are not covered by the CPU CI job. Do not interpret the name “scale” or passing smoke tests as evidence of large-scale readiness.
 
 ## Repository map
 
@@ -381,7 +438,7 @@ src/graft_net/
   routing/              # expert top-k selection
   losses/               # task-combination and auxiliary objectives
   tasks/                # task wrappers and layer-wise utility supervision
-  data/                 # verified ETT splits and generated datasets
+  data/                 # verified real datasets, CSV and generated tasks
   train/                # trainer and checkpoint helpers
   eval/                 # sample-weighted evaluation
   viz/                  # plotting functions
