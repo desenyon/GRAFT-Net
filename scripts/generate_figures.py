@@ -15,12 +15,18 @@ from graft_net.viz.training_curves import plot_training_curves
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--checkpoint", type=Path, help="Inspect validation routing and topology")
     source.add_argument("--history", type=Path, help="history.json produced by Trainer")
     source.add_argument("--demo", action="store_true", help="Generate labeled artificial examples")
     parser.add_argument("--output-dir", type=Path, default=Path("outputs/figures"))
     args = parser.parse_args()
     output = args.output_dir
     output.mkdir(parents=True, exist_ok=True)
+    if args.checkpoint:
+        from graft_net.eval.diagnostics import inspect_checkpoint
+
+        print(json.dumps(inspect_checkpoint(args.checkpoint, output), indent=2))
+        return
     if args.history:
         metrics = json.loads(args.history.read_text())
         train, val = metrics["train/task_loss"], metrics["val/task_loss"]

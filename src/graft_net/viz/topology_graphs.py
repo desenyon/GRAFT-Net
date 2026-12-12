@@ -31,7 +31,7 @@ def plot_topology_graph(
     for i in range(n):
         for j in range(n):
             if adj[i, j] > 0.5:
-                graph.add_edge(i, j, weight=float(adj[i, j]))
+                graph.add_edge(j, i, weight=float(adj[i, j]))
 
     fig, ax = plt.subplots(figsize=(8, 8))
     pos = nx.spring_layout(graph, seed=42)

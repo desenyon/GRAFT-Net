@@ -147,3 +147,38 @@ def test_chunked_inference_matches_dense_diagnostics(scorer, observed):
         torch.testing.assert_close(a.topo_out.mean_degree, b.topo_out.mean_degree)
         torch.testing.assert_close(a.topo_out.graph_entropy, b.topo_out.graph_entropy)
     assert model(x, mask, adj).all_block_outputs[0].topo_out.soft_adjacency.numel() > 0
+
+
+@pytest.mark.skipif(not torch.backends.mps.is_available(), reason="requires Apple GPU")
+def test_mps_recomputes_sampled_experts_and_resumes(tmp_path):
+    cfg = compose_test_config(
+        tmp_path,
+        [
+            "model=efficient",
+            "task=recall",
+            "compute.device=mps",
+            "model.activation_checkpointing=true",
+        ],
+    )
+    trainer = Trainer.from_config(cfg)
+    trainer.train(1)
+    restored = Trainer.from_checkpoint(trainer.save_checkpoint(), device="mps")
+    restored.train(1)
+    assert restored._step == 6
+    assert all(torch.isfinite(p).all() for p in restored.model.parameters())
+
+
+def test_checkpoint_diagnostics_exclude_zero_gradient_tokens(tmp_path):
+    from graft_net.eval.diagnostics import inspect_checkpoint
+
+    cfg = compose_test_config(tmp_path, ["model=efficient", "task=recall"])
+    trainer = Trainer.from_config(cfg)
+    trainer.train(1)
+    out = tmp_path / "inspected"
+    report = inspect_checkpoint(trainer.save_checkpoint(), out)
+    assert report["tokens"] == 8 * 9
+    assert report["unique_utility_maxima"] == 8
+    assert sum(report["load"]) == pytest.approx(1.0)
+    assert 0 <= report["top1_agreement"] <= report["topk_recall"] <= 1
+    for name in ("utility.png", "topology.png", "routing.png", "diagnostics.json"):
+        assert (out / name).stat().st_size > 100

@@ -35,7 +35,9 @@ def plot_gradient_utility(
     # Sub-sample for visibility
     max_pts = 5000
     if len(pred_flat) > max_pts:
-        idx = torch.randperm(len(pred_flat))[:max_pts].numpy()
+        idx = torch.randperm(len(pred_flat), generator=torch.Generator().manual_seed(42))[
+            :max_pts
+        ].numpy()
         pred_flat = pred_flat[idx]
         actual_flat = actual_flat[idx]
 
@@ -43,8 +45,8 @@ def plot_gradient_utility(
     ax.scatter(actual_flat, pred_flat, alpha=0.3, s=5)
     lim = [min(actual_flat.min(), pred_flat.min()), max(actual_flat.max(), pred_flat.max())]
     ax.plot(lim, lim, "r--", linewidth=1, label="y=x (perfect)")
-    ax.set_xlabel("Actual utility (normalised)")
-    ax.set_ylabel("Predicted utility (normalised)")
+    ax.set_xlabel("Gradient proxy (softmax)")
+    ax.set_ylabel("Router score (softmax)")
     ax.set_title(title)
     ax.legend()
 

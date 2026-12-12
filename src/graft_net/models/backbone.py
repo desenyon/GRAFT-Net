@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import torch
@@ -11,6 +12,24 @@ from torch.utils.checkpoint import checkpoint
 
 from graft_net.models.block import BlockOutput, GraftBlock
 from graft_net.models.config import GraftNetConfig
+
+
+class _ReplayMPS:
+    """Replay the same probe and dropout draws for each backward traversal.
+
+    PyTorch 2.10 checkpointing does not capture the MPS generator. This
+    context can be entered for both the utility query and the final backward.
+    """
+
+    def __init__(self) -> None:
+        self.initial = torch.mps.get_rng_state()
+
+    def __enter__(self) -> None:
+        self.previous = torch.mps.get_rng_state()
+        torch.mps.set_rng_state(self.initial)
+
+    def __exit__(self, *args: object) -> None:
+        torch.mps.set_rng_state(self.previous)
 
 
 @dataclass
@@ -64,7 +83,17 @@ class GraftNetBackbone(nn.Module):
         block_outputs: list[BlockOutput] = []
         for block in self.blocks:
             if self.cfg.activation_checkpointing and self.training and torch.is_grad_enabled():
-                bout = checkpoint(block, x, attention_mask, adjacency, use_reentrant=False)
+                if x.device.type == "mps":
+                    bout = checkpoint(
+                        block,
+                        x,
+                        attention_mask,
+                        adjacency,
+                        use_reentrant=False,
+                        context_fn=lambda: (nullcontext(), _ReplayMPS()),
+                    )
+                else:
+                    bout = checkpoint(block, x, attention_mask, adjacency, use_reentrant=False)
             else:
                 bout = block(x, attention_mask=attention_mask, adjacency=adjacency)
             x = bout.hidden
