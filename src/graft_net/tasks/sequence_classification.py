@@ -9,6 +9,7 @@ from torch import Tensor
 from graft_net.models.config import GraftNetConfig
 from graft_net.models.heads import SequenceClassificationHead
 from graft_net.models.registry import build_backbone
+from graft_net.modules.normalization import LayerNorm
 from graft_net.tasks.auxiliary import auxiliary_outputs
 
 
@@ -37,7 +38,7 @@ class SequenceClassificationModel(nn.Module):
             )
         self.cfg = cfg
         self.input_proj = (
-            nn.Sequential(nn.Linear(51, cfg.embed_dim), nn.GELU(), nn.LayerNorm(cfg.embed_dim))
+            nn.Sequential(nn.Linear(51, cfg.embed_dim), nn.GELU(), LayerNorm(cfg.embed_dim))
             if cfg.spectral_input
             else nn.Identity()
         )

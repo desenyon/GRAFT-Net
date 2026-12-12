@@ -8,6 +8,8 @@ import torch
 import torch.nn as nn
 from torch import Tensor
 
+from graft_net.modules.normalization import LayerNorm
+
 
 @dataclass
 class TransformerOutput:
@@ -37,10 +39,12 @@ class StandardTransformer(nn.Module):
             batch_first=True,
             norm_first=True,
         )
+        encoder_layer.norm1 = LayerNorm(embed_dim)
+        encoder_layer.norm2 = LayerNorm(embed_dim)
         self.encoder = nn.TransformerEncoder(
             encoder_layer, num_layers=num_layers, enable_nested_tensor=False
         )
-        self.norm = nn.LayerNorm(embed_dim)
+        self.norm = LayerNorm(embed_dim)
 
     def forward(self, x: Tensor, attention_mask: Tensor | None = None) -> TransformerOutput:
         _b, n, _d = x.shape

@@ -150,20 +150,26 @@ def test_chunked_inference_matches_dense_diagnostics(scorer, observed):
 
 
 @pytest.mark.skipif(not torch.backends.mps.is_available(), reason="requires Apple GPU")
-def test_mps_recomputes_sampled_experts_and_resumes(tmp_path):
+@pytest.mark.parametrize("recompute", ["true", "false"])
+def test_mps_recomputes_sampled_experts_and_resumes(tmp_path, recompute):
     cfg = compose_test_config(
         tmp_path,
         [
             "model=efficient",
             "task=recall",
             "compute.device=mps",
-            "model.activation_checkpointing=true",
+            f"model.activation_checkpointing={recompute}",
         ],
     )
     trainer = Trainer.from_config(cfg)
     trainer.train(1)
-    restored = Trainer.from_checkpoint(trainer.save_checkpoint(), device="mps")
+    checkpoint = trainer.save_checkpoint()
+    trainer.train(1)
+    restored = Trainer.from_checkpoint(checkpoint, device="mps")
     restored.train(1)
+    torch.testing.assert_close(
+        trainer.model.state_dict(), restored.model.state_dict(), atol=0, rtol=0
+    )
     assert restored._step == 6
     assert all(torch.isfinite(p).all() for p in restored.model.parameters())
 

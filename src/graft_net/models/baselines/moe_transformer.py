@@ -8,6 +8,7 @@ import torch
 import torch.nn as nn
 from torch import Tensor
 
+from graft_net.modules.normalization import LayerNorm
 from graft_net.routing.dispatch import dispatch
 from graft_net.routing.gradient_router import topk_route
 
@@ -59,8 +60,8 @@ class MoETransformerBlock(nn.Module):
         dropout: float,
     ) -> None:
         super().__init__()
-        self.norm1 = nn.LayerNorm(embed_dim)
-        self.norm2 = nn.LayerNorm(embed_dim)
+        self.norm1 = LayerNorm(embed_dim)
+        self.norm2 = LayerNorm(embed_dim)
         self.attn = nn.MultiheadAttention(embed_dim, num_heads, dropout=dropout, batch_first=True)
         self.moe = _MoEFFN(embed_dim, num_experts, experts_topk, expert_hidden, dropout)
         self.drop = nn.Dropout(dropout)
@@ -104,7 +105,7 @@ class MoETransformer(nn.Module):
                 for _ in range(num_layers)
             ]
         )
-        self.norm = nn.LayerNorm(embed_dim)
+        self.norm = LayerNorm(embed_dim)
 
     def forward(
         self, x: Tensor, attention_mask: Tensor | None = None, **_: object

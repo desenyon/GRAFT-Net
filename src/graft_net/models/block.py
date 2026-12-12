@@ -11,6 +11,7 @@ from torch import Tensor
 from graft_net.models.config import GraftNetConfig
 from graft_net.modules.experts import ExpertOutput, GradientRoutedExperts
 from graft_net.modules.latent_topology import LatentTopologyModule, TopologyOutput
+from graft_net.modules.normalization import LayerNorm
 from graft_net.modules.predictive_attention import PredictiveAttention, PredictiveAttentionOutput
 
 
@@ -31,9 +32,9 @@ class GraftBlock(nn.Module):
         super().__init__()
         d = cfg.embed_dim
 
-        self.norm1 = nn.LayerNorm(d)
-        self.norm2 = nn.LayerNorm(d)
-        self.norm3 = nn.LayerNorm(d)
+        self.norm1 = LayerNorm(d)
+        self.norm2 = LayerNorm(d)
+        self.norm3 = LayerNorm(d)
 
         self.attention = PredictiveAttention(cfg)
         self.topology = LatentTopologyModule(cfg)

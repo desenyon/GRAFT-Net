@@ -12,6 +12,7 @@ from torch.utils.checkpoint import checkpoint
 
 from graft_net.models.block import BlockOutput, GraftBlock
 from graft_net.models.config import GraftNetConfig
+from graft_net.modules.normalization import LayerNorm
 
 
 class _ReplayMPS:
@@ -50,7 +51,7 @@ class GraftNetBackbone(nn.Module):
         self.input_dropout = nn.Dropout(cfg.dropout)
 
         self.blocks = nn.ModuleList([GraftBlock(cfg) for _ in range(cfg.num_layers)])
-        self.final_norm = nn.LayerNorm(d)
+        self.final_norm = LayerNorm(d)
 
     def forward(
         self,

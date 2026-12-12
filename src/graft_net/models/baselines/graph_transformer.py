@@ -8,6 +8,8 @@ import torch
 import torch.nn as nn
 from torch import Tensor
 
+from graft_net.modules.normalization import LayerNorm
+
 
 @dataclass
 class GraphTransformerOutput:
@@ -17,8 +19,8 @@ class GraphTransformerOutput:
 class GraphTransformerBlock(nn.Module):
     def __init__(self, embed_dim: int, num_heads: int, ffn_hidden: int, dropout: float) -> None:
         super().__init__()
-        self.norm1 = nn.LayerNorm(embed_dim)
-        self.norm2 = nn.LayerNorm(embed_dim)
+        self.norm1 = LayerNorm(embed_dim)
+        self.norm2 = LayerNorm(embed_dim)
         self.attn = nn.MultiheadAttention(embed_dim, num_heads, dropout=dropout, batch_first=True)
         self.ffn = nn.Sequential(
             nn.Linear(embed_dim, ffn_hidden),
@@ -78,7 +80,7 @@ class GraphTransformer(nn.Module):
                 for _ in range(num_layers)
             ]
         )
-        self.norm = nn.LayerNorm(embed_dim)
+        self.norm = LayerNorm(embed_dim)
 
     def forward(
         self,
