@@ -5,6 +5,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## 0.3.0 — 2026-12-12
+
+- Fit and replay regular CSV series, combine delayed model errors per channel and export marginal forecast bands.
+- Add five-horizon ETT backtests, paired block bootstrap intervals and a linear-only control.
+- Train, evaluate and predict FordA sensor records and variable-sized IMDB-BINARY graphs.
+- Compare six GRAFT variants across three seeds and audit validation decisions against all experts.
+- Add two-worker replay tests, activation checkpointing, gradient accumulation, early stopping and chunked inference.
+- Stabilize MPS recomputation and layer normalization. Exercise container training and evaluation without network access.
+
 ## 0.2.0 — 2026-12-12
 
 - Add sparse expert dispatch, sampled utility supervision, measured top-k balance,

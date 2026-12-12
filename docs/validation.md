@@ -1,3 +1,20 @@
+# GRAFT-Net 0.3.0 validation
+
+Local tests used macOS arm64, Python 3.11.17 and PyTorch 2.10.0. The starting point was `59b6dfd`. The [field study](field-study.md) links the training revisions and raw evidence.
+
+| Check | Observed result |
+| --- | --- |
+| Automated tests | 153 passed with 92.10% source coverage, including the two Apple GPU tests |
+| Tooling | Ruff lint and formatting passed on 130 files. mypy passed on 66 source files. All 46 installed packages passed the dependency check. |
+| Distribution | Built a wheel and source archive. Loaded the wheel from a separate install directory and ran the extracted training, evaluation, diagnostics, classification and adaptive prediction CLIs. |
+| Prediction | The JSON Lines classifier matched seed 42 checkpoint accuracy on 1,320 FordA and 100 grouped IMDB-BINARY examples. The packaged graph predictions matched byte for byte. |
+| Forecasting | Trained on the ETTh1 file via the custom CSV adapter. The checkpoint produced 96 rows of point predictions and 672 channel-by-lead records with bounds. Independently ran the packaged linear mixture. |
+| Apple GPU | An initial replay drift and checkpoint recomputation error led to explicit MPS generator replay and a feature-axis normalization implementation. The efficient recall smoke test reproduced every weight after resume with checkpointing both enabled and disabled. |
+| CPU workers | Gloo replay matched uninterrupted weights across two workers. A separate 96-token synthetic run trained 19,776,106 registered parameters on 1,000 records with six layers, batch size four per worker and 32 optimizer steps. |
+| Inference | A two-layer classifier returned identical logits with and without chunking at 2,048 tokens. See [profiling details](reproducibility.md#profile-an-isolated-cpu-process). |
+
+Tests cover the listed cases only. CUDA AMP, multi-GPU NCCL and multi-host training were not exercised on this machine. The Linux workflow runs the container and the offline suite. Model checkpoints, raw datasets and local run directories are excluded from version control.
+
 # GRAFT-Net 0.2.0 validation
 
 The starting commit was `1d7f92a` with 94 passing tests. Local validation used macOS arm64, Python 3.11.17, PyTorch 2.10.0 and the pinned direct dependencies in `requirements.txt`.
