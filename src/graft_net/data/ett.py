@@ -30,7 +30,8 @@ class ForecastWindows(Dataset[dict[str, Tensor]]):
     def __init__(self, values: Tensor, start: int, end: int, context: int, horizon: int):
         if not (0 < context <= start and 0 < horizon <= end - start and end <= len(values)):
             raise ValueError("Insufficient history or target period for context and horizon")
-        self.values = values
+        self.values = values[:end]
+        self.normalization: tuple[Tensor, Tensor] | None = None
         self.origins = range(start, end - horizon + 1)
         self.context = context
         self.horizon = horizon
@@ -64,8 +65,10 @@ def chronological_splits(
     scale, mean = torch.std_mean(values[:train].double(), dim=0, correction=0)
     scale = scale.masked_fill(scale == 0, 1)
     normalized = ((values[:test] - mean) / scale).float()
+    training = ForecastWindows(normalized, context, train, context, horizon)
+    training.normalization = mean.float(), scale.float()
     return ForecastSplits(
-        ForecastWindows(normalized, context, train, context, horizon),
+        training,
         ForecastWindows(normalized, train, val, context, horizon),
         ForecastWindows(normalized, val, test, context, horizon),
         mean.float(),

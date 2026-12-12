@@ -192,9 +192,9 @@ class Trainer:
     def evaluate(self, split: str = "val") -> dict[str, float]:
         loader = self.val_loader
         if split == "test":
-            from graft_net.data.ett import load_ett
+            from graft_net.data.ett import DIGESTS, load_ett
 
-            if self.experiment_config is None:
+            if self.experiment_config is None or self.experiment_config.task.dataset not in DIGESTS:
                 raise ValueError("Test evaluation requires an ETT experiment")
             task = self.experiment_config.task
             data = load_ett(
@@ -240,6 +240,9 @@ class Trainer:
             if self.device.type == "cuda"
             else None,
         }
+        normalization = getattr(self.train_loader.dataset, "normalization", None)
+        if normalization is not None:
+            payload["normalization"] = normalization
         temporary = path.with_suffix(path.suffix + ".tmp")
         torch.save(payload, temporary)
         temporary.replace(path)

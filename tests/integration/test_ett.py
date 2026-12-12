@@ -138,3 +138,39 @@ def test_study_restores_best_and_records_true_variants(local_ett, tmp_path):
     cfg.study.seeds = [1, 1]
     with pytest.raises(ValueError, match="unique"):
         study(cfg)
+
+
+def test_portable_ett_forecast_without_training_file(tmp_path, local_ett):
+    from datetime import datetime, timedelta
+
+    from scripts.forecast import forecast, read_context
+
+    cfg = compose_test_config(
+        tmp_path,
+        [
+            "task=ett",
+            f"task.data_dir={tmp_path}",
+            "task.context_len=24",
+            "task.horizon=3",
+            "model=efficient",
+            "model.ridge_skip=true",
+        ],
+    )
+    trainer = Trainer.from_config(cfg)
+    checkpoint = trainer.save_checkpoint()
+    local_ett.unlink()
+    source, output = tmp_path / "new.csv", tmp_path / "forecast.csv"
+    start = datetime(2025, 1, 1)
+    header = "date," + ",".join(CHANNELS) + "\n"
+    source.write_text(
+        header + "".join(f"{start + timedelta(hours=t)}" + ",5" * 7 + "\n" for t in range(24))
+    )
+    forecast(checkpoint, source, output)
+    last, pred = read_context(output, 3)
+    assert last == start + timedelta(hours=26)
+    torch.testing.assert_close(pred, torch.full((3, 7), 5.0))
+    with pytest.raises(FileExistsError):
+        forecast(checkpoint, source, output)
+    source.write_text(header + (f"{start}" + ",5" * 7 + "\n") * 24)
+    with pytest.raises(ValueError, match="consecutive"):
+        forecast(checkpoint, source, tmp_path / "bad.csv")
