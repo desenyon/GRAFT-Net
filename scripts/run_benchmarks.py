@@ -36,7 +36,7 @@ def run_benchmarks(cfg: DictConfig) -> dict:
             )
     (output_dir / "results.json").write_text(json.dumps(results, indent=2))
     rows = [
-        "# Synthetic smoke comparisons",
+        "# Validation comparisons",
         "",
         "Single-seed losses; parameter/FLOP budgets are not matched.",
         "",

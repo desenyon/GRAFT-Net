@@ -8,9 +8,11 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Dataset, random_split
 
+from graft_net.data.ett import CHANNELS, DIGESTS, ForecastWindows, load_ett
 from graft_net.data.graph_synthetic import SyntheticGraphDataset
 from graft_net.data.sequence_synthetic import SyntheticSequenceDataset
 from graft_net.data.time_series_synthetic import SyntheticTimeSeriesDataset
+from graft_net.models.baselines.ridge import fit_ridge
 from graft_net.models.config import GraftNetConfig
 from graft_net.tasks.graph_prediction import GraphPredictionModel
 from graft_net.tasks.sequence_classification import SequenceClassificationModel
@@ -39,15 +41,14 @@ def resolve_model_config(config: DictConfig) -> GraftNetConfig:
         input_features=config.task.get("input_features", 7),
         node_input_dim=config.task.get("embed_dim_nodes"),
     )
+    if config.task.get("variate_tokens", False):
+        model_values["variate_context"] = int(config.task.context_len)
     return GraftNetConfig(**model_values)
 
 
 def build_loaders(config: DictConfig, cfg: GraftNetConfig) -> tuple[DataLoader, DataLoader]:
     task = config.task
-    if task.dataset != "synthetic":
-        raise ValueError("Only dataset=synthetic is implemented")
-    n_train, n_val = int(task.num_train_samples), int(task.num_val_samples)
-    if min(n_train, n_val, int(config.compute.batch_size)) <= 0:
+    if int(config.compute.batch_size) <= 0:
         raise ValueError("Dataset sizes and batch_size must be positive")
     if int(config.compute.num_workers) < 0:
         raise ValueError("num_workers must be nonnegative")
@@ -59,10 +60,42 @@ def build_loaders(config: DictConfig, cfg: GraftNetConfig) -> tuple[DataLoader, 
     if cfg.task_name not in length_fields:
         raise ValueError(f"Unknown task {cfg.task_name!r}; choose from {TASK_NAMES}")
     length = int(task[length_fields[cfg.task_name]])
-    if not 0 < length <= cfg.max_seq_len:
+    tokens = cfg.input_features if cfg.variate_context is not None else length
+    if not 0 < tokens <= cfg.max_seq_len:
         raise ValueError(
-            f"Task length {length} must be positive and <= max_seq_len={cfg.max_seq_len}"
+            f"Task token count {tokens} must be positive and <= max_seq_len={cfg.max_seq_len}"
         )
+    if task.dataset in DIGESTS:
+        if cfg.task_name != "time_series_forecasting" or cfg.input_features != len(CHANNELS):
+            raise ValueError("Hourly ETT requires forecasting with seven features")
+        splits = load_ett(Path(task.data_dir), task.dataset, length, cfg.forecast_horizon)
+        train: Dataset = splits.train
+        val: Dataset = splits.val
+    elif task.dataset == "synthetic":
+        train, val = _synthetic_splits(task, cfg, length)
+    else:
+        raise ValueError(f"Choose dataset=synthetic or one of {tuple(DIGESTS)}")
+    loader_args: dict[str, Any] = {
+        "batch_size": int(config.compute.batch_size),
+        "num_workers": int(config.compute.num_workers),
+    }
+    return (
+        DataLoader(
+            train,
+            shuffle=True,
+            generator=torch.Generator().manual_seed(cfg.seed + 2),
+            **loader_args,
+        ),
+        DataLoader(val, generator=torch.Generator().manual_seed(cfg.seed + 3), **loader_args),
+    )
+
+
+def _synthetic_splits(
+    task: DictConfig, cfg: GraftNetConfig, length: int
+) -> tuple[Dataset, Dataset]:
+    n_train, n_val = int(task.num_train_samples), int(task.num_val_samples)
+    if min(n_train, n_val) <= 0:
+        raise ValueError("Dataset sizes must be positive")
     common: dict[str, Any] = {"num_samples": n_train + n_val, "seed": cfg.seed}
     dataset: Dataset
     if cfg.task_name == "sequence_classification":
@@ -91,19 +124,7 @@ def build_loaders(config: DictConfig, cfg: GraftNetConfig) -> tuple[DataLoader, 
     train, val = random_split(
         dataset, [n_train, n_val], generator=torch.Generator().manual_seed(cfg.seed + 1)
     )
-    loader_args: dict[str, Any] = {
-        "batch_size": int(config.compute.batch_size),
-        "num_workers": int(config.compute.num_workers),
-    }
-    return (
-        DataLoader(
-            train,
-            shuffle=True,
-            generator=torch.Generator().manual_seed(cfg.seed + 2),
-            **loader_args,
-        ),
-        DataLoader(val, generator=torch.Generator().manual_seed(cfg.seed + 3), **loader_args),
-    )
+    return train, val
 
 
 def build_trainer(config: DictConfig, output_dir: Path | None = None) -> "Trainer":
@@ -121,8 +142,13 @@ def build_trainer(config: DictConfig, output_dir: Path | None = None) -> "Traine
         "time_series_forecasting": TimeSeriesForecastingModel,
         "graph_prediction": GraphPredictionModel,
     }[cfg.task_name]
+    model = model_type(cfg=cfg)
+    if cfg.ridge_skip:
+        if not isinstance(train.dataset, ForecastWindows):
+            raise ValueError("ridge_skip requires chronological forecasting windows")
+        model.ridge_weights.copy_(fit_ridge(train.dataset, centered=True))
     return Trainer(
-        model_type(cfg=cfg),
+        model,
         train,
         val,
         cfg,

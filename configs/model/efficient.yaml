@@ -1,0 +1,12 @@
+defaults:
+  - graft_net
+  - _self_
+topology_scorer: bilinear
+topology_topk: 2
+gated_attention: true
+utility_probes: 1
+dropout: 0.05
+lambda_grad: 0.01
+lambda_future: 0.01
+lambda_balance: 0.005
+lambda_topology: 0.0

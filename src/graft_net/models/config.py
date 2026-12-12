@@ -59,6 +59,8 @@ class GraftNetConfig:
     num_classes: int = 10
     forecast_horizon: int = 12
     input_features: int = 7
+    variate_context: int | None = None
+    ridge_skip: bool = False
     node_input_dim: int | None = None
 
     def __post_init__(self) -> None:
@@ -96,6 +98,10 @@ class GraftNetConfig:
             raise ValueError("Top-1 utility supervision requires at least one probe")
         if not 0 <= self.dropout < 1:
             raise ValueError("dropout must be in [0, 1)")
+        if self.ridge_skip and self.variate_context is None:
+            raise ValueError("ridge_skip requires variate tokens")
+        if self.variate_context is not None and self.variate_context <= 0:
+            raise ValueError("variate_context must be positive")
         if self.node_input_dim is not None and self.node_input_dim <= 0:
             raise ValueError("node_input_dim must be positive")
         if self.learning_rate <= 0 or self.max_grad_norm <= 0:

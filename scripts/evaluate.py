@@ -1,4 +1,4 @@
-"""Reconstruct the saved experiment and evaluate its held-out synthetic split."""
+"""Reconstruct the saved experiment and evaluate a held-out split."""
 
 import json
 import logging
@@ -18,7 +18,7 @@ def main(cfg: DictConfig) -> None:
     trainer = Trainer.from_checkpoint(
         Path(cfg.checkpoint), output_dir=output_dir, device=cfg.compute.device
     )
-    metrics = trainer.evaluate()
+    metrics = trainer.evaluate(cfg.evaluation_split)
     (output_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
     logging.getLogger(__name__).info("Evaluation: %s", metrics)
 

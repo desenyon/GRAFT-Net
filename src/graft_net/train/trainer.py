@@ -138,6 +138,12 @@ class Trainer:
             self._epoch += 1
             for name, value in metrics.items():
                 self.history.setdefault(name, []).append(value)
+            training = self.experiment_config.get("training", {}) if self.experiment_config else {}
+            validation = self.history["val/task_loss"]
+            if training.get("save_best", False) and validation[-1] < min(
+                validation[:-1], default=float("inf")
+            ):
+                self.save_checkpoint(self.output_dir / "best.pt")
             if tracker is not None:
                 tracker.log_metrics(metrics, step=self._step)
             (self.output_dir / "history.json").write_text(json.dumps(self.history, indent=2))
@@ -183,10 +189,23 @@ class Trainer:
         metrics["train/learning_rate"] = self.optimizer.param_groups[0]["lr"]
         return metrics
 
-    def evaluate(self) -> dict[str, float]:
+    def evaluate(self, split: str = "val") -> dict[str, float]:
+        loader = self.val_loader
+        if split == "test":
+            from graft_net.data.ett import load_ett
+
+            if self.experiment_config is None:
+                raise ValueError("Test evaluation requires an ETT experiment")
+            task = self.experiment_config.task
+            data = load_ett(
+                Path(task.get("data_dir", ".")), task.dataset, task.context_len, task.horizon
+            )
+            loader = DataLoader(data.test, batch_size=self.val_loader.batch_size)
+        elif split != "val":
+            raise ValueError("Choose evaluation_split=val or test")
         return {
-            key.replace("eval/", "val/", 1): value
-            for key, value in evaluate(self.model, self.val_loader, self.device).items()
+            key.replace("eval/", f"{split}/", 1): value
+            for key, value in evaluate(self.model, loader, self.device).items()
         }
 
     def _eval_epoch(self) -> dict[str, float]:

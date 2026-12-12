@@ -1,0 +1,7 @@
+name: time_series_forecasting
+dataset: ETTh1
+data_dir: artifacts/data
+context_len: 96
+horizon: 96
+input_features: 7
+variate_tokens: true

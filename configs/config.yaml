@@ -6,8 +6,10 @@ defaults:
 seed: 42
 output_dir: outputs/${now:%Y-%m-%d_%H-%M-%S}
 checkpoint: null
+evaluation_split: val
 resume_from: null
 training:
+  save_best: true
   num_epochs: ${compute.max_epochs}
 ablation:
   num_epochs: ${training.num_epochs}
