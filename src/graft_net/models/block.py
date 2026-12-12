@@ -47,7 +47,9 @@ class GraftBlock(nn.Module):
         self.experts = GradientRoutedExperts(cfg)
         self.dropout = nn.Dropout(cfg.dropout)
 
-    def forward(self, x: Tensor, attention_mask: Tensor | None = None) -> BlockOutput:
+    def forward(
+        self, x: Tensor, attention_mask: Tensor | None = None, adjacency: Tensor | None = None
+    ) -> BlockOutput:
         # 1. Pre-norm + predictive attention + residual
         normed = self.norm1(x)
         attn_out = self.attention(normed, attention_mask=attention_mask, need_weights=False)
@@ -55,7 +57,7 @@ class GraftBlock(nn.Module):
 
         # 2. Pre-norm + latent topology + residual
         normed = self.norm2(x)
-        topo_out = self.topology(normed, attention_mask=attention_mask)
+        topo_out = self.topology(normed, attention_mask=attention_mask, observed=adjacency)
 
         # 3. Gated fusion of attention and topology streams
         gate = self.fusion_gate(torch.cat([attn_out.attended, topo_out.graph_state], dim=-1))

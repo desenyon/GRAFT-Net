@@ -36,6 +36,7 @@ class GraftNetBackbone(nn.Module):
         self,
         x: Tensor,
         attention_mask: Tensor | None = None,
+        adjacency: Tensor | None = None,
     ) -> BackboneOutput:
         _b, n, d = x.shape
         if not 0 < n <= self.cfg.max_seq_len:
@@ -49,14 +50,19 @@ class GraftNetBackbone(nn.Module):
                 raise ValueError("Each sample must contain at least one unmasked token")
             x = x.masked_fill(~attention_mask.unsqueeze(-1), 0)
 
-        # Add positional embeddings
-        positions = torch.arange(n, device=x.device).unsqueeze(0)  # (1, N)
-        x = x + self.pos_embedding(positions)
+        if self.cfg.observed_graph:
+            if adjacency is None or adjacency.shape != (*x.shape[:2], n):
+                raise ValueError("Expected observed adjacency of shape (batch, nodes, nodes)")
+        elif adjacency is not None:
+            raise ValueError("Enable observed_graph to pass adjacency")
+        elif not self.cfg.query_readout:
+            positions = torch.arange(n, device=x.device).unsqueeze(0)
+            x = x + self.pos_embedding(positions)
         x = self.input_dropout(x)
 
         block_outputs: list[BlockOutput] = []
         for block in self.blocks:
-            bout = block(x, attention_mask=attention_mask)
+            bout = block(x, attention_mask=attention_mask, adjacency=adjacency)
             x = bout.hidden
             block_outputs.append(bout)
 

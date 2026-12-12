@@ -10,6 +10,7 @@ from torch.utils.data import DataLoader, Dataset, random_split
 
 from graft_net.data.ett import CHANNELS, DIGESTS, ForecastWindows, load_ett
 from graft_net.data.graph_synthetic import SyntheticGraphDataset
+from graft_net.data.relational import AssociativeRecall, EdgeMatch
 from graft_net.data.sequence_synthetic import SyntheticSequenceDataset
 from graft_net.data.time_series_synthetic import SyntheticTimeSeriesDataset
 from graft_net.models.baselines.ridge import fit_ridge
@@ -40,6 +41,8 @@ def resolve_model_config(config: DictConfig) -> GraftNetConfig:
         forecast_horizon=config.task.get("horizon", 12),
         input_features=config.task.get("input_features", 7),
         node_input_dim=config.task.get("embed_dim_nodes"),
+        observed_graph=config.task.get("observed_graph", config.task.dataset == "edge_match"),
+        query_readout=config.task.dataset == "recall",
     )
     if config.task.get("variate_tokens", False):
         model_values["variate_context"] = int(config.task.context_len)
@@ -71,10 +74,10 @@ def build_loaders(config: DictConfig, cfg: GraftNetConfig) -> tuple[DataLoader, 
         splits = load_ett(Path(task.data_dir), task.dataset, length, cfg.forecast_horizon)
         train: Dataset = splits.train
         val: Dataset = splits.val
-    elif task.dataset == "synthetic":
+    elif task.dataset in ("synthetic", "edge_match", "recall"):
         train, val = _synthetic_splits(task, cfg, length)
     else:
-        raise ValueError(f"Choose dataset=synthetic or one of {tuple(DIGESTS)}")
+        raise ValueError(f"Choose synthetic, edge_match, recall or one of {tuple(DIGESTS)}")
     loader_args: dict[str, Any] = {
         "batch_size": int(config.compute.batch_size),
         "num_workers": int(config.compute.num_workers),
@@ -98,7 +101,17 @@ def _synthetic_splits(
         raise ValueError("Dataset sizes must be positive")
     common: dict[str, Any] = {"num_samples": n_train + n_val, "seed": cfg.seed}
     dataset: Dataset
-    if cfg.task_name == "sequence_classification":
+    if task.dataset == "edge_match":
+        if cfg.task_name != "graph_prediction" or cfg.node_input_dim != 2 or cfg.num_classes != 2:
+            raise ValueError("Edge match needs graph prediction with two features and two classes")
+        dataset = EdgeMatch(**common, num_nodes=length)
+    elif task.dataset == "recall":
+        if cfg.task_name != "sequence_classification":
+            raise ValueError("Recall needs sequence classification")
+        dataset = AssociativeRecall(
+            **common, seq_len=length, embed_dim=cfg.embed_dim, num_classes=cfg.num_classes
+        )
+    elif cfg.task_name == "sequence_classification":
         dataset = SyntheticSequenceDataset(
             **common, seq_len=length, embed_dim=cfg.embed_dim, num_classes=cfg.num_classes
         )

@@ -52,7 +52,13 @@ class SequenceClassificationModel(nn.Module):
         mask = batch.get("attention_mask", None)
 
         backbone_out = self.backbone(x, attention_mask=mask)
-        logits = self.head(backbone_out.hidden, attention_mask=mask)
+        hidden = backbone_out.hidden
+        if self.cfg.query_readout:
+            if mask is not None and not mask[:, -1].all():
+                raise ValueError("The final query must be unmasked")
+            logits = self.head(hidden[:, -1:])
+        else:
+            logits = self.head(hidden, attention_mask=mask)
         task_loss = F.cross_entropy(logits, labels)
 
         return {

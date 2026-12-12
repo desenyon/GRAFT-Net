@@ -1,0 +1,7 @@
+name: graph_prediction
+dataset: edge_match
+num_nodes: 8
+embed_dim_nodes: 2
+num_classes: 2
+num_train_samples: ${compute.num_train_samples}
+num_val_samples: ${compute.num_val_samples}

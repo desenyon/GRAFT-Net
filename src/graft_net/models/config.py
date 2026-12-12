@@ -61,6 +61,8 @@ class GraftNetConfig:
     input_features: int = 7
     variate_context: int | None = None
     ridge_skip: bool = False
+    observed_graph: bool = False
+    query_readout: bool = False
     node_input_dim: int | None = None
 
     def __post_init__(self) -> None:

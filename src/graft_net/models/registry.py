@@ -24,6 +24,7 @@ def build_backbone(cfg: GraftNetConfig) -> nn.Module:
         "num_heads": cfg.num_heads,
         "dropout": cfg.dropout,
         "max_seq_len": cfg.max_seq_len,
+        "use_positions": not (cfg.observed_graph or cfg.query_readout),
     }
     if name == "transformer":
         return StandardTransformer(**shared, ffn_hidden=cfg.expert_hidden_dim)

@@ -53,7 +53,7 @@ class GraphPredictionModel(nn.Module):
         """
         batch keys:
             node_features: (B, N, D)
-            adjacency:     (B, N, N) float (optional hint; topology is learned)
+            adjacency:     (B, N, N) positive entries indicate neighbors
             labels:        (B,) long
         """
         x = batch["node_features"]  # (B, N, D)
@@ -63,6 +63,7 @@ class GraphPredictionModel(nn.Module):
         kwargs = (
             {"adjacency": batch.get("adjacency")}
             if self.cfg.model_name == "graph_transformer"
+            or (self.cfg.model_name == "graft_net" and self.cfg.observed_graph)
             else {}
         )
         backbone_out = self.backbone(x_proj, **kwargs)

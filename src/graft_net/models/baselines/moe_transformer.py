@@ -92,9 +92,10 @@ class MoETransformer(nn.Module):
         expert_hidden: int = 512,
         dropout: float = 0.1,
         max_seq_len: int = 512,
+        use_positions: bool = True,
     ) -> None:
         super().__init__()
-        self.pos_embedding = nn.Embedding(max_seq_len, embed_dim)
+        self.pos_embedding = nn.Embedding(max_seq_len, embed_dim) if use_positions else None
         self.blocks = nn.ModuleList(
             [
                 MoETransformerBlock(
@@ -109,8 +110,9 @@ class MoETransformer(nn.Module):
         self, x: Tensor, attention_mask: Tensor | None = None, **_: object
     ) -> MoETransformerOutput:
         _b, n, _d = x.shape
-        positions = torch.arange(n, device=x.device).unsqueeze(0)
-        x = x + self.pos_embedding(positions)
+        if self.pos_embedding is not None:
+            positions = torch.arange(n, device=x.device).unsqueeze(0)
+            x = x + self.pos_embedding(positions)
         for block in self.blocks:
             x = block(x, attention_mask=attention_mask)
         return MoETransformerOutput(hidden=self.norm(x))

@@ -25,9 +25,10 @@ class StandardTransformer(nn.Module):
         ffn_hidden: int = 512,
         dropout: float = 0.1,
         max_seq_len: int = 512,
+        use_positions: bool = True,
     ) -> None:
         super().__init__()
-        self.pos_embedding = nn.Embedding(max_seq_len, embed_dim)
+        self.pos_embedding = nn.Embedding(max_seq_len, embed_dim) if use_positions else None
         encoder_layer = nn.TransformerEncoderLayer(
             d_model=embed_dim,
             nhead=num_heads,
@@ -43,8 +44,9 @@ class StandardTransformer(nn.Module):
 
     def forward(self, x: Tensor, attention_mask: Tensor | None = None) -> TransformerOutput:
         _b, n, _d = x.shape
-        positions = torch.arange(n, device=x.device).unsqueeze(0)
-        x = x + self.pos_embedding(positions)
+        if self.pos_embedding is not None:
+            positions = torch.arange(n, device=x.device).unsqueeze(0)
+            x = x + self.pos_embedding(positions)
         key_padding_mask = ~attention_mask if attention_mask is not None else None
         out = self.encoder(x, src_key_padding_mask=key_padding_mask)
         return TransformerOutput(hidden=self.norm(out))

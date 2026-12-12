@@ -43,7 +43,9 @@ class LatentTopologyModule(nn.Module):
         # Gating: learned scalar gate per token
         self.gate = nn.Sequential(nn.Linear(d * 2, d), nn.Sigmoid())
 
-    def forward(self, x: Tensor, attention_mask: Tensor | None = None) -> TopologyOutput:
+    def forward(
+        self, x: Tensor, attention_mask: Tensor | None = None, observed: Tensor | None = None
+    ) -> TopologyOutput:
         b, n, _d = x.shape
 
         if not self.cfg.use_latent_topology:
@@ -65,11 +67,21 @@ class LatentTopologyModule(nn.Module):
         valid = torch.ones_like(edge_logits, dtype=torch.bool)
         if attention_mask is not None:
             valid = attention_mask[:, :, None] & attention_mask[:, None, :]
+        if observed is not None:
+            # All observed neighbors and self are candidates. Soft weights avoid
+            # order-dependent tie breaking on indistinguishable graph nodes.
+            valid = valid & ((observed > 0) | torch.eye(n, dtype=torch.bool, device=x.device))
         soft_adj = masked_softmax(edge_logits, valid)
-        hard_adj = (
-            topk_adjacency(edge_logits.masked_fill(~valid, float("-inf")), k=self.cfg.topology_topk)
-            & valid
-        )
+        if observed is not None:
+            hard_adj = valid
+            adjacency = soft_adj
+        else:
+            masked_logits = edge_logits.masked_fill(~valid, float("-inf"))
+            hard_adj = topk_adjacency(masked_logits, k=self.cfg.topology_topk) & valid
+            # Hard uniform top-k forward, biased soft surrogate backward even at k=1.
+            hard_weights = hard_adj.to(x.dtype)
+            hard_weights = hard_weights / hard_weights.sum(-1, keepdim=True).clamp(min=1)
+            adjacency = hard_weights + (soft_adj - soft_adj.detach())
 
         # Diagnostics
         eps = 1e-8
@@ -78,11 +90,6 @@ class LatentTopologyModule(nn.Module):
         if attention_mask is not None:
             entropy, degree = entropy[attention_mask], degree[attention_mask]
 
-        # Hard uniform top-k forward, soft surrogate backward. This keeps a task
-        # gradient to the scorer even at k=1; it is a biased straight-through estimator.
-        hard_weights = hard_adj.to(x.dtype)
-        hard_weights = hard_weights / hard_weights.sum(-1, keepdim=True).clamp(min=1)
-        adjacency = hard_weights + (soft_adj - soft_adj.detach())
         graph_state = self.message_passing(x, adjacency)
 
         # Gated fusion: model decides how much topology dominates
