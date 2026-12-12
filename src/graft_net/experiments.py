@@ -186,13 +186,36 @@ def build_trainer(config: DictConfig, output_dir: Path | None = None) -> "Traine
 def run_experiment(config: DictConfig, num_epochs: int, output_dir: Path) -> dict[str, Any]:
     """Train one actual model and persist reviewable run evidence."""
     import json
-    import platform
-    import shutil
-    import subprocess
 
     trainer = build_trainer(config, output_dir)
     history = trainer.train(num_epochs)
     checkpoint = trainer.save_checkpoint()
+    result = {
+        "model": trainer.cfg.model_name,
+        "task": trainer.cfg.task_name,
+        "backbone": type(trainer.model.backbone).__name__,
+        "seed": trainer.cfg.seed,
+        "epochs": num_epochs,
+        "best_epoch": history["val/task_loss"].index(min(history["val/task_loss"])) + 1,
+        "best_checkpoint": str((output_dir / "best.pt").resolve())
+        if config.get("training", {}).get("save_best", False)
+        else None,
+        "parameters": sum(p.numel() for p in trainer.model.parameters()),
+        "metrics": {key: values[-1] for key, values in history.items()},
+        "checkpoint": str(checkpoint.resolve()),
+        "history": history,
+        "environment": environment(str(trainer.device)),
+    }
+    (output_dir / "metrics.json").write_text(json.dumps(result, indent=2))
+    return result
+
+
+def environment(device: str) -> dict[str, Any]:
+    """Capture the source and runtime of a training or evaluation run."""
+    import platform
+    import shutil
+    import subprocess
+
     git = shutil.which("git")
     source_root = Path(__file__).resolve().parents[2]
     revision = (
@@ -213,31 +236,14 @@ def run_experiment(config: DictConfig, num_epochs: int, output_dir: Path) -> dic
         if git
         else None
     )
-    result = {
-        "model": trainer.cfg.model_name,
-        "task": trainer.cfg.task_name,
-        "backbone": type(trainer.model.backbone).__name__,
-        "seed": trainer.cfg.seed,
-        "epochs": num_epochs,
-        "best_epoch": history["val/task_loss"].index(min(history["val/task_loss"])) + 1,
-        "best_checkpoint": str((output_dir / "best.pt").resolve())
-        if config.get("training", {}).get("save_best", False)
+    return {
+        "python": platform.python_version(),
+        "torch": str(torch.__version__),
+        "device": device,
+        "git_commit": revision.stdout.strip()
+        if revision is not None and revision.returncode == 0
         else None,
-        "parameters": sum(p.numel() for p in trainer.model.parameters()),
-        "metrics": {key: values[-1] for key, values in history.items()},
-        "checkpoint": str(checkpoint.resolve()),
-        "history": history,
-        "environment": {
-            "python": platform.python_version(),
-            "torch": str(torch.__version__),
-            "device": str(trainer.device),
-            "git_commit": revision.stdout.strip()
-            if revision is not None and revision.returncode == 0
-            else None,
-            "git_dirty": bool(dirty.stdout.strip())
-            if dirty is not None and dirty.returncode == 0
-            else None,
-        },
+        "git_dirty": bool(dirty.stdout.strip())
+        if dirty is not None and dirty.returncode == 0
+        else None,
     }
-    (output_dir / "metrics.json").write_text(json.dumps(result, indent=2))
-    return result

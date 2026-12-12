@@ -74,7 +74,7 @@ def chronological_splits(
     )
 
 
-def load_ett(directory: Path, name: str, context: int, horizon: int) -> ForecastSplits:
+def read_ett(directory: Path, name: str) -> Tensor:
     if name not in DIGESTS:
         raise ValueError(f"Expected one of {tuple(DIGESTS)}")
     path = directory / f"{name}.csv"
@@ -84,7 +84,9 @@ def load_ett(directory: Path, name: str, context: int, horizon: int) -> Forecast
         if next(reader) != ["date", *CHANNELS]:
             raise ValueError("Unexpected ETT columns")
         rows = [[float(v) for v in row[1:]] for row in reader]
+    return torch.tensor(rows, dtype=torch.float64)
+
+
+def load_ett(directory: Path, name: str, context: int, horizon: int) -> ForecastSplits:
     # Conventional 12/4/4 30-day months. Ignore the remainder.
-    return chronological_splits(
-        torch.tensor(rows, dtype=torch.float64), context, horizon, (8640, 11520, 14400)
-    )
+    return chronological_splits(read_ett(directory, name), context, horizon, (8640, 11520, 14400))
